@@ -1,0 +1,92 @@
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--kx-bg-primary);
+    color: var(--kx-text-primary);
+    font-family: var(--kx-font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  select,
+  input {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--kx-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Custom restrained automotive range slider */
+input[type='range'].kx-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  background: var(--kx-border-strong);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+input[type='range'].kx-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 16px;
+  background: var(--kx-accent);
+  border: 1px solid var(--kx-bg-primary);
+  border-radius: 1px;
+  cursor: pointer;
+  transition: background-color var(--kx-duration-fast) var(--kx-ease);
+}
+
+input[type='range'].kx-slider::-webkit-slider-thumb:hover {
+  background: var(--kx-accent-hover);
+}
+
+input[type='range'].kx-slider::-moz-range-thumb {
+  width: 10px;
+  height: 16px;
+  background: var(--kx-accent);
+  border: 1px solid var(--kx-bg-primary);
+  border-radius: 1px;
+  cursor: pointer;
+}
+
+input[type='range'].kx-slider:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Subtle screen entry transition (compositor-only opacity + small translateY) */
+@keyframes kx-screen-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kx-screen-enter {
+  animation: kx-screen-enter 220ms var(--kx-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kx-screen-enter {
+    animation: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

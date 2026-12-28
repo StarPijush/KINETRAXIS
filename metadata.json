@@ -1,0 +1,6 @@
+{
+  "name": "KINETRAXIS",
+  "description": "Browser-based vehicle simulation sandbox foundation with Babylon.js showroom rendering, WebGPU/WebGL2 backend selection, vehicle garage, environment previews, and system configuration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

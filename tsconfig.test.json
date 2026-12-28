@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "tests/**/*.ts",
+    "src/engineering/**/*.ts",
+    "src/engine/**/*.ts",
+    "src/engine-workshop/engineAssemblyMeta.ts",
+    "src/integration/**/*.ts",
+    "src/services/configuration/**/*.ts",
+    "src/services/GraphicsService.ts",
+    "src/rendering/BackendManager.ts",
+    "src/rendering/adapters/**/*.ts",
+    "src/assets/core/**/*.ts",
+    "src/assets/cache/**/*.ts",
+    "src/assets/vehicle/VehicleAssetDefinition.ts",
+    "src/assets/engine/EngineAssetDefinition.ts",
+    "src/persistence/**/*.ts",
+    "src/performance/**/*.ts"
+  ],
+  "exclude": ["dist"]
+}

@@ -1,0 +1,57 @@
+.kx-display {
+  font-family: var(--kx-font-display);
+  letter-spacing: 0.06em;
+  text-wrap: balance;
+}
+
+.kx-wordmark {
+  font-family: var(--kx-font-display);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  line-height: 1;
+}
+
+.kx-heading-xl {
+  font-family: var(--kx-font-display);
+  font-weight: 600;
+  font-size: clamp(2.5rem, 4.2vw, 3.75rem);
+  line-height: 0.96;
+  letter-spacing: 0.08em;
+  color: var(--kx-text-primary);
+}
+
+.kx-heading-lg {
+  font-family: var(--kx-font-display);
+  font-weight: 600;
+  font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+  line-height: 1.05;
+  letter-spacing: 0.06em;
+  color: var(--kx-text-primary);
+}
+
+.kx-heading-md {
+  font-family: var(--kx-font-display);
+  font-weight: 600;
+  font-size: 1.25rem;
+  line-height: 1.15;
+  letter-spacing: 0.05em;
+  color: var(--kx-text-primary);
+}
+
+.kx-label {
+  font-family: var(--kx-font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--kx-text-muted);
+}
+
+.kx-mono-num {
+  font-family: var(--kx-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.kx-tabular {
+  font-variant-numeric: tabular-nums;
+}

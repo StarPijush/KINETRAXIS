@@ -1,0 +1,45 @@
+:root {
+  /* Core Surfaces */
+  --kx-bg-primary: #101214;
+  --kx-bg-secondary: #171a1d;
+  --kx-bg-panel: #1c2024;
+  --kx-bg-elevated: #24292e;
+  --kx-bg-hover: #2b3137;
+
+  /* Text Hierarchy */
+  --kx-text-primary: #f1f2f0;
+  --kx-text-secondary: #92999f;
+  --kx-text-muted: #646c73;
+
+  /* Accent (Restrained Warm Metallic) */
+  --kx-accent: #c7a36a;
+  --kx-accent-soft: rgba(199, 163, 106, 0.14);
+  --kx-accent-border: rgba(199, 163, 106, 0.42);
+  --kx-accent-hover: #d4b482;
+
+  /* Hairline Borders */
+  --kx-border-subtle: rgba(241, 242, 240, 0.08);
+  --kx-border-default: rgba(241, 242, 240, 0.13);
+  --kx-border-strong: rgba(241, 242, 240, 0.22);
+
+  /* Semantic Status (strictly operational, never decorative) */
+  --kx-status-ok: #5e9b76;
+  --kx-status-warn: #c79a4b;
+  --kx-status-error: #bf5a54;
+
+  /* Typography */
+  --kx-font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --kx-font-display: 'Barlow Condensed', 'Inter', sans-serif;
+  --kx-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Geometry */
+  --kx-radius-xs: 2px;
+  --kx-radius-sm: 3px;
+  --kx-radius-md: 4px;
+
+  /* Timing */
+  --kx-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --kx-duration-fast: 150ms;
+  --kx-duration-base: 220ms;
+  --kx-duration-slow: 420ms;
+}
