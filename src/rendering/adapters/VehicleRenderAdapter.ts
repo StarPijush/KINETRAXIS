@@ -4,6 +4,7 @@ import {
   detectAssetFormat,
   isPendingAssetRef,
   type AssetLoadResult,
+  type AssetSceneInspection,
   type BaseAssetDescriptor,
 } from '../../assets/core/AssetTypes';
 
@@ -323,4 +324,130 @@ export class GlbModularVehicleAdapter implements VehicleRenderAdapter {
     this.attached.clear();
     this.loader.disposeAll?.();
   }
+}
+
+export interface GlbWheelPivotReport {
+  readonly corner: 'FL' | 'FR' | 'RL' | 'RR';
+  readonly nodeName: string | null;
+  readonly found: boolean;
+  readonly offsetFromExpectedM: number | null;
+  readonly needsPivotCorrection: boolean;
+}
+
+export interface GlbVehicleInspectionReport {
+  readonly readyForPhysicsBinding: boolean;
+  readonly hasBodyMesh: boolean;
+  readonly materialCount: number;
+  readonly dimensionsM: { length: number; width: number; height: number } | null;
+  readonly scaleWarnings: readonly string[];
+  readonly orientationNote: string;
+  readonly wheelPivots: readonly GlbWheelPivotReport[];
+  readonly issues: readonly string[];
+}
+
+const WHEEL_NODE_ALIASES: Record<'FL' | 'FR' | 'RL' | 'RR', readonly string[]> = {
+  FL: ['wheel_FL', 'Wheel_FL', 'wheel_fl', 'kx01_wheel_root_FL', 'FL_wheel'],
+  FR: ['wheel_FR', 'Wheel_FR', 'wheel_fr', 'kx01_wheel_root_FR', 'FR_wheel'],
+  RL: ['wheel_RL', 'Wheel_RL', 'wheel_rl', 'kx01_wheel_root_RL', 'RL_wheel'],
+  RR: ['wheel_RR', 'Wheel_RR', 'wheel_rr', 'kx01_wheel_root_RR', 'RR_wheel'],
+};
+
+/**
+ * Pure pre-flight inspector auditing an imported GLB/glTF vehicle scene hierarchy
+ * before binding simulation snapshots. Never mutates simulation coordinates.
+ */
+export function inspectGlbVehicleHierarchy(
+  inspection: AssetSceneInspection,
+  expectedWheelPositionsBodyM: Record<
+    'FL' | 'FR' | 'RL' | 'RR',
+    { x: number; y: number; z: number }
+  >,
+  pivotToleranceM = 0.08,
+): GlbVehicleInspectionReport {
+  const issues: string[] = [];
+  const scaleWarnings: string[] = [];
+
+  for (const node of inspection.nodes) {
+    const sx = node.scale.x;
+    const sy = node.scale.y;
+    const sz = node.scale.z;
+    if (sx <= 0 || sy <= 0 || sz <= 0) {
+      scaleWarnings.push(`Node "${node.name}" has non-positive scale (${sx}, ${sy}, ${sz}).`);
+    } else if (Math.abs(sx - 1) > 0.05 || Math.abs(sy - 1) > 0.05 || Math.abs(sz - 1) > 0.05) {
+      scaleWarnings.push(
+        `Node "${node.name}" has non-unit scale (${sx.toFixed(3)}, ${sy.toFixed(3)}, ${sz.toFixed(3)}); verify SI metre export.`,
+      );
+    }
+  }
+
+  const hasBodyMesh = inspection.meshes.some((m) => m.hasGeometry && m.vertexCount > 0);
+  if (!hasBodyMesh) {
+    issues.push('No renderable body/chassis mesh with vertices found in vehicle asset.');
+  }
+
+  const dimensionsM = inspection.bounds
+    ? {
+        length: Math.abs(inspection.bounds.size.x),
+        width: Math.abs(inspection.bounds.size.y),
+        height: Math.abs(inspection.bounds.size.z),
+      }
+    : null;
+
+  if (dimensionsM) {
+    const maxDim = Math.max(dimensionsM.length, dimensionsM.width, dimensionsM.height);
+    if (maxDim < 0.5 || maxDim > 20) {
+      issues.push(
+        `Suspicious vehicle bounding size (${dimensionsM.length.toFixed(2)}×${dimensionsM.width.toFixed(2)}×${dimensionsM.height.toFixed(2)} m). Check cm/mm vs metre units.`,
+      );
+    }
+  }
+
+  const corners: Array<'FL' | 'FR' | 'RL' | 'RR'> = ['FL', 'FR', 'RL', 'RR'];
+  const wheelPivots: GlbWheelPivotReport[] = corners.map((corner) => {
+    const aliases = WHEEL_NODE_ALIASES[corner];
+    const match = inspection.nodes.find((n) => aliases.includes(n.name));
+    if (!match) {
+      issues.push(`Missing wheel pivot node for corner ${corner} (expected one of: ${aliases.join(', ')}).`);
+      return {
+        corner,
+        nodeName: null,
+        found: false,
+        offsetFromExpectedM: null,
+        needsPivotCorrection: true,
+      };
+    }
+    const exp = expectedWheelPositionsBodyM[corner];
+    const dx = match.position.x - exp.x;
+    const dy = match.position.y - exp.y;
+    const dz = match.position.z - exp.z;
+    const dist = Math.hypot(dx, dy, dz);
+    const needsCorrection = dist > pivotToleranceM;
+    if (needsCorrection) {
+      issues.push(
+        `Wheel pivot "${match.name}" (${corner}) differs from physics mount by ${(dist * 1000).toFixed(1)} mm; adapter offset required.`,
+      );
+    }
+    return {
+      corner,
+      nodeName: match.name,
+      found: true,
+      offsetFromExpectedM: dist,
+      needsPivotCorrection: needsCorrection,
+    };
+  });
+
+  const allWheelsFound = wheelPivots.every((w) => w.found);
+  const readyForPhysicsBinding = hasBodyMesh && allWheelsFound && scaleWarnings.every((w) => !w.includes('non-positive'));
+
+  return {
+    readyForPhysicsBinding,
+    hasBodyMesh,
+    materialCount: inspection.materials.length,
+    dimensionsM,
+    scaleWarnings,
+    orientationNote:
+      'KINETRAXIS uses ISO 8855 (+X forward, +Y left, +Z up). glTF +Y-up assets require an explicit importTransform rotation at the adapter boundary.',
+    wheelPivots,
+    issues,
+  };
 }

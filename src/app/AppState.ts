@@ -5,6 +5,7 @@ import type { RendererStatusPayload } from '../rendering/BabylonRenderer';
 export type ScreenId =
   | 'loading'
   | 'menu'
+  | 'drive'
   | 'garage'
   | 'engine'
   | 'studio'

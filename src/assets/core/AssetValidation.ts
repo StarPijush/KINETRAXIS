@@ -94,6 +94,55 @@ export function validateAssetDescriptor(descriptor: BaseAssetDescriptor): AssetV
     }
   }
 
+  if (descriptor.assetScale !== undefined) {
+    if (
+      !Number.isFinite(descriptor.assetScale) ||
+      descriptor.assetScale <= 0 ||
+      descriptor.assetScale < MIN_REASONABLE_SCALE ||
+      descriptor.assetScale > MAX_REASONABLE_SCALE
+    ) {
+      issues.push({
+        severity: 'error',
+        code: 'INVALID_ASSET_SCALE',
+        message: `assetScale (${descriptor.assetScale}) must be finite and within [${MIN_REASONABLE_SCALE}, ${MAX_REASONABLE_SCALE}].`,
+      });
+    }
+  }
+
+  // Licence & commercial-use verification gate for external assets
+  if (descriptor.metadata.source === 'licensed-external') {
+    const info = descriptor.metadata.licenseInfo;
+    if (!info || !info.name.trim() || !info.author.trim()) {
+      issues.push({
+        severity: 'error',
+        code: 'MISSING_LICENSE_INFO',
+        message: `External asset "${descriptor.assetId}" must specify licenseInfo (name, author, commercialUseAllowed, modificationAllowed).`,
+      });
+    } else {
+      if (!info.commercialUseAllowed) {
+        issues.push({
+          severity: 'error',
+          code: 'COMMERCIAL_USE_NOT_ALLOWED',
+          message: `External asset "${descriptor.assetId}" licence "${info.name}" does not permit commercial use.`,
+        });
+      }
+      if (!info.modificationAllowed) {
+        issues.push({
+          severity: 'warning',
+          code: 'MODIFICATION_NOT_ALLOWED',
+          message: `External asset "${descriptor.assetId}" licence "${info.name}" restricts modification.`,
+        });
+      }
+      if (info.attributionRequired && !info.attributionText?.trim()) {
+        issues.push({
+          severity: 'warning',
+          code: 'MISSING_ATTRIBUTION_TEXT',
+          message: `External asset "${descriptor.assetId}" requires attributionText under licence "${info.name}".`,
+        });
+      }
+    }
+  }
+
   const errorCount = issues.filter((i) => i.severity === 'error').length;
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
 

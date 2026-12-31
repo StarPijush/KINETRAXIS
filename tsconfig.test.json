@@ -18,7 +18,16 @@
     "src/assets/vehicle/VehicleAssetDefinition.ts",
     "src/assets/engine/EngineAssetDefinition.ts",
     "src/persistence/**/*.ts",
-    "src/performance/**/*.ts"
+    "src/performance/**/*.ts",
+    "src/simulation/**/*.ts",
+    "src/rendering/driving/CoordinateMapping.ts",
+    "src/rendering/driving/SnapshotInterpolator.ts",
+    "src/rendering/driving/DrivingInputController.ts",
+    "src/rendering/driving/TouchInputState.ts",
+    "src/rendering/driving/DrivingWorkerSession.ts",
+    "src/rendering/driving/OdometerTracker.ts",
+    "src/audio/**/*.ts",
+    "src/screens/Driving/InstrumentCluster.tsx"
   ],
   "exclude": ["dist"]
 }

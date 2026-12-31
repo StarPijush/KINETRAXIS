@@ -20,6 +20,9 @@ import {
   performanceMetrics,
   sampleBabylonSceneStats,
 } from '../performance/PerformanceMetrics';
+import { DrivingScene } from './driving/DrivingScene';
+import type { DrivingCameraMode } from './driving/DrivingCameraController';
+import type { VehicleConfig } from '../simulation/vehicle/VehicleTypes';
 
 export interface RendererStatusPayload {
   ready: boolean;
@@ -43,6 +46,16 @@ export interface EngineViewportBinding {
   onPickSlot?: (payload: EnginePickPayload | null) => void;
 }
 
+export interface DrivingViewportBinding {
+  active: boolean;
+  vehicleConfig: VehicleConfig | null;
+  paintHex: string;
+  cameraMode: DrivingCameraMode;
+  paused: boolean;
+  onSceneReady?: (scene: DrivingScene | null) => void;
+  onRenderFrame?: (dtSeconds: number, nowMs: number) => void;
+}
+
 interface BabylonRendererProps {
   mode: ShowroomCameraMode;
   paused: boolean;
@@ -55,6 +68,7 @@ interface BabylonRendererProps {
   cameraPreset: CameraDefault;
   resetSignal: number;
   engineViewport?: EngineViewportBinding;
+  drivingViewport?: DrivingViewportBinding;
   onStatusChange?: (status: RendererStatusPayload) => void;
 }
 
@@ -70,14 +84,18 @@ export function BabylonRenderer({
   cameraPreset,
   resetSignal,
   engineViewport,
+  drivingViewport,
   onStatusChange,
 }: BabylonRendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<ShowroomScene | null>(null);
   const engineSceneRef = useRef<EngineSceneAdapter | null>(null);
+  const drivingSceneRef = useRef<DrivingScene | null>(null);
   const lifecycleRef = useRef<RenderLifecycle | null>(null);
   const engineViewportRef = useRef<EngineViewportBinding | undefined>(engineViewport);
   engineViewportRef.current = engineViewport;
+  const drivingViewportRef = useRef<DrivingViewportBinding | undefined>(drivingViewport);
+  drivingViewportRef.current = drivingViewport;
 
   const initialPropsRef = useRef({
     vehicle,
@@ -156,8 +174,13 @@ export function BabylonRenderer({
           scene: engineViewportRef.current?.active ? engineAdapter.scene : showroom.scene,
           canvas,
           onBeforeRender: (dt) => {
+            const dv = drivingViewportRef.current;
             const ev = engineViewportRef.current;
-            if (ev?.active) {
+            if (dv?.active && drivingSceneRef.current) {
+              const nowMs = performance.now();
+              dv.onRenderFrame?.(dt, nowMs);
+              drivingSceneRef.current.update(dt, nowMs);
+            } else if (ev?.active) {
               if (ev.config && ev.simulator) {
                 ev.simulator.step(dt);
                 const arch = getEngineArchitecture(ev.config.architecture);
@@ -228,6 +251,9 @@ export function BabylonRenderer({
 
     return () => {
       cancelled = true;
+      drivingViewportRef.current?.onSceneReady?.(null);
+      drivingSceneRef.current?.dispose();
+      drivingSceneRef.current = null;
       engineSceneRef.current?.dispose();
       engineSceneRef.current = null;
       lifecycleRef.current?.dispose();
@@ -238,10 +264,45 @@ export function BabylonRenderer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphics.backend]);
 
-  // Switch active scene on the single persistent engine between Showroom and Engine Workshop
+  // Switch active scene on the single persistent engine between Showroom, Engine Workshop, and Driving Proving Ground
   useEffect(() => {
     const lc = lifecycleRef.current;
     if (!lc) return;
+
+    if (drivingViewport?.active && drivingViewport.vehicleConfig && sceneRef.current) {
+      if (!drivingSceneRef.current) {
+        const start = performance.now();
+        const eng = sceneRef.current.scene.getEngine();
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const ds = new DrivingScene(
+            eng,
+            canvas,
+            drivingViewport.vehicleConfig,
+            initialPropsRef.current.graphics,
+            drivingViewport.paintHex,
+          );
+          ds.setCameraMode(drivingViewport.cameraMode);
+          ds.setPaused(drivingViewport.paused);
+          drivingSceneRef.current = ds;
+          drivingViewport.onSceneReady?.(ds);
+          performanceMetrics.recordSceneInit('driving-kxpg01', performance.now() - start);
+        }
+      }
+      if (drivingSceneRef.current) {
+        lc.setScene(drivingSceneRef.current.scene);
+        performanceMetrics.setActiveScene('driving-kxpg01');
+      }
+      return;
+    }
+
+    // Leaving driving screen: dispose DrivingScene cleanly to prevent GPU/memory leaks
+    if (drivingSceneRef.current) {
+      drivingViewportRef.current?.onSceneReady?.(null);
+      drivingSceneRef.current.dispose();
+      drivingSceneRef.current = null;
+    }
+
     if (engineViewport?.active && engineSceneRef.current) {
       lc.setScene(engineSceneRef.current.scene);
       performanceMetrics.setActiveScene('engine-workshop');
@@ -258,7 +319,18 @@ export function BabylonRenderer({
       lc.setScene(sceneRef.current.scene);
       performanceMetrics.setActiveScene('showroom');
     }
-  }, [engineViewport?.active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineViewport?.active, drivingViewport?.active, drivingViewport?.vehicleConfig]);
+
+  useEffect(() => {
+    if (!drivingViewport?.active || !drivingSceneRef.current) return;
+    drivingSceneRef.current.setCameraMode(drivingViewport.cameraMode);
+  }, [drivingViewport?.active, drivingViewport?.cameraMode]);
+
+  useEffect(() => {
+    if (!drivingViewport?.active || !drivingSceneRef.current) return;
+    drivingSceneRef.current.setPaused(drivingViewport.paused);
+  }, [drivingViewport?.active, drivingViewport?.paused]);
 
   // Rebuild procedural engine CAD scene when config architecture or key dimensions/induction change
   useEffect(() => {

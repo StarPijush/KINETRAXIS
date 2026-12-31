@@ -63,6 +63,10 @@ import { Maps } from '../screens/Maps/Maps';
 import { Vehicles } from '../screens/Vehicles/Vehicles';
 import { Settings } from '../screens/Settings/Settings';
 import { About } from '../screens/About/About';
+import { DrivingScreen } from '../screens/Driving/DrivingScreen';
+import type { DrivingCameraMode } from '../rendering/driving/DrivingCameraController';
+import type { DrivingScene } from '../rendering/driving/DrivingScene';
+import type { VehicleConfig } from '../simulation/vehicle/VehicleTypes';
 import type { ScreenId } from './AppState';
 
 export function AppRouter() {
@@ -114,6 +118,70 @@ export function AppRouter() {
   const [engineHiddenSlots, setEngineHiddenSlots] = useState<Set<string>>(() => new Set());
   const [engineCameraResetSignal, setEngineCameraResetSignal] = useState(0);
   const [engineViewportBounds, setEngineViewportBounds] = useState<ViewportBoundsPx | null>(null);
+
+  // Phase 4 KXPG-01 driving viewport state
+  const [drivingCameraMode, setDrivingCameraMode] = useState<DrivingCameraMode>('chase');
+  const [drivingPaused, setDrivingPaused] = useState(false);
+  const [drivingVehicleConfig, setDrivingVehicleConfig] = useState<VehicleConfig | null>(null);
+  const drivingSceneRef = useRef<DrivingScene | null>(null);
+  const drivingGamepadPollRef = useRef<(() => void) | null>(null);
+  const handleDrivingSceneReady = useCallback((scene: DrivingScene | null) => {
+    drivingSceneRef.current = scene;
+  }, []);
+  const handleDrivingRenderFrame = useCallback(() => {
+    drivingGamepadPollRef.current?.();
+  }, []);
+  const handleUpdateDrivingControls = useCallback(
+    (patch: Partial<KinetraxisSettings['controls']['driving']>) => {
+      setSettings((prev) => ({
+        ...prev,
+        controls: {
+          ...prev.controls,
+          driving: {
+            ...prev.controls.driving,
+            ...patch,
+          },
+        },
+      }));
+    },
+    [],
+  );
+  const handleUpdateAudioSettings = useCallback(
+    (patch: Partial<KinetraxisSettings['audio']>) => {
+      setSettings((prev) => ({
+        ...prev,
+        audio: {
+          ...prev.audio,
+          ...patch,
+        },
+      }));
+    },
+    [],
+  );
+  const handleUpdateDashboardSettings = useCallback(
+    (patch: Partial<KinetraxisSettings['dashboard']>) => {
+      setSettings((prev) => ({
+        ...prev,
+        dashboard: {
+          ...prev.dashboard,
+          ...patch,
+        },
+      }));
+    },
+    [],
+  );
+  const handleChangeSpeedUnit = useCallback(
+    (speedUnit: KinetraxisSettings['gameplay']['speedUnit']) => {
+      setSettings((prev) => ({
+        ...prev,
+        gameplay: {
+          ...prev.gameplay,
+          speedUnit,
+        },
+      }));
+    },
+    [],
+  );
 
   // Sync UI scale preference onto root document font size
   useEffect(() => {
@@ -572,6 +640,10 @@ export function AppRouter() {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) {
         return;
       }
+      if (screen === 'drive') {
+        // DrivingInputController owns Escape, P, R, C, and driving keys exclusively
+        return;
+      }
       if (event.key === 'Escape') {
         if (screen === 'studio') {
           setScreen('garage');
@@ -597,8 +669,14 @@ export function AppRouter() {
   );
   const activeVehicleConfig = getOrDefaultVehicleConfig(vehicleConfigs, activeVehicle.id);
   const isEngineWorkspace3D = screen === 'engine' && workshopSubView === 'workspace' && activeEngineConfig !== null;
+  const isDriving3D = screen === 'drive';
   const showShowroom =
-    screen === 'menu' || screen === 'garage' || screen === 'studio' || screen === 'loading' || isEngineWorkspace3D;
+    screen === 'menu' ||
+    screen === 'garage' ||
+    screen === 'studio' ||
+    screen === 'loading' ||
+    isEngineWorkspace3D ||
+    isDriving3D;
 
   return (
     <div className="kx-shell">
@@ -643,6 +721,15 @@ export function AppRouter() {
             resetSignal: engineCameraResetSignal,
             onPickSlot: (payload) => setEngineSelectedSlot(payload ? payload.slotId : null),
           }}
+          drivingViewport={{
+            active: isDriving3D,
+            vehicleConfig: drivingVehicleConfig,
+            paintHex: activeVehicleConfig.paintColor || '#c9432a',
+            cameraMode: drivingCameraMode,
+            paused: drivingPaused,
+            onSceneReady: handleDrivingSceneReady,
+            onRenderFrame: handleDrivingRenderFrame,
+          }}
           onStatusChange={handleRendererStatus}
         />
       </div>
@@ -653,6 +740,26 @@ export function AppRouter() {
           selectedVehicleId={settings.selectedVehicleId}
           selectedMapId={settings.selectedMapId}
           onNavigate={navigate}
+        />
+      )}
+
+      {screen === 'drive' && (
+        <DrivingScreen
+          cameraMode={drivingCameraMode}
+          drivingControls={settings.controls.driving}
+          audioSettings={settings.audio}
+          dashboardSettings={settings.dashboard}
+          speedUnit={settings.gameplay.speedUnit}
+          onUpdateDrivingControls={handleUpdateDrivingControls}
+          onUpdateAudioSettings={handleUpdateAudioSettings}
+          onUpdateDashboardSettings={handleUpdateDashboardSettings}
+          onChangeSpeedUnit={handleChangeSpeedUnit}
+          onChangeCameraMode={setDrivingCameraMode}
+          onBindSceneRef={drivingSceneRef}
+          onBindGamepadPollRef={drivingGamepadPollRef}
+          onVehicleConfigReady={setDrivingVehicleConfig}
+          onPausedChange={setDrivingPaused}
+          onExit={goBackToMenu}
         />
       )}
 

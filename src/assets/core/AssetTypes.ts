@@ -111,6 +111,28 @@ export interface AssetValidationReport {
   warningCount: number;
 }
 
+export type AssetImportStatus =
+  | 'pending-external-asset'
+  | 'procedural-active'
+  | 'license-review-required'
+  | 'ready-verified'
+  | 'rejected';
+
+export interface AssetLicenseInfo {
+  /** SPDX identifier or human-readable licence name (e.g. 'CC0-1.0', 'CC-BY-4.0', 'Proprietary'). */
+  name: string;
+  /** Original creator or studio attribution name. */
+  author: string;
+  /** Source URL or distribution origin. */
+  sourceUrl?: string;
+  attributionRequired: boolean;
+  attributionText?: string;
+  commercialUseAllowed: boolean;
+  modificationAllowed: boolean;
+  /** ISO date when licence terms were verified (omit if not yet verified). */
+  verifiedAtIso?: string;
+}
+
 /**
  * Canonical base descriptor for any registered 3D asset.
  */
@@ -121,17 +143,24 @@ export interface BaseAssetDescriptor {
   format: AssetFormat;
   url: string;
   coordinateConvention: CoordinateConvention;
+  /** Optional explicit uniform SI scale multiplier applied on import (must be > 0). */
+  assetScale?: number;
+  /** Declared authored axes for pre-flight orientation checks. */
+  upAxis?: 'Z' | 'Y';
+  forwardAxis?: '+X' | '-X' | '+Z' | '-Z';
   /** Explicit transform applied at import boundary when convention !== 'iso8855'. */
   importTransform?: TransformSI & { scale?: Vector3SI };
   expectedRootNode?: string;
   expectedAttachmentNodes?: string[];
   expectedMaterialSlots?: string[];
-  /** Human-readable provenance & license metadata. */
+  /** Human-readable provenance, import status & license metadata. */
   metadata: {
     label: string;
     description?: string;
     source: 'procedural-standin' | 'authored' | 'licensed-external' | 'test-fixture';
+    importStatus?: AssetImportStatus;
     license?: string;
+    licenseInfo?: AssetLicenseInfo;
     estimatedBytes?: number;
   };
 }

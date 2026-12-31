@@ -814,10 +814,23 @@ export function Settings({
               {activeCategory === 'audio' && (
                 <div>
                   <div className="mb-2 border border-[var(--kx-border-subtle)] bg-[#171A1D] px-4 py-3 text-xs text-[var(--kx-text-secondary)]">
-                    Audio engine is not active yet. Levels are saved locally as preferences.
+                    Real-time procedural Web Audio engine active during driving (engine harmonics, shifts, tyres, brakes, and wind). Audio unlocks after your first tap or key press.
                   </div>
 
                   <SettingsGroup title="Output Levels">
+                    <SettingRow label="Mute All Audio" description="Silences driving audio without losing volume levels.">
+                      <ToggleControl
+                        ariaLabel="Mute All Audio"
+                        checked={settings.audio.muted}
+                        onChange={(muted) =>
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            audio: { ...prev.audio, muted },
+                          }))
+                        }
+                      />
+                    </SettingRow>
+
                     <SettingRow label="Master Volume" description="Global sound output level.">
                       <SliderControl
                         ariaLabel="Master Volume"
@@ -835,7 +848,7 @@ export function Settings({
                       />
                     </SettingRow>
 
-                    <SettingRow label="Engine Volume" description="Powertrain and exhaust audio.">
+                    <SettingRow label="Engine Volume" description="Powertrain harmonics, intake, and exhaust audio.">
                       <SliderControl
                         ariaLabel="Engine Volume"
                         value={settings.audio.engineVolume}
@@ -847,6 +860,26 @@ export function Settings({
                           onUpdateSettings((prev) => ({
                             ...prev,
                             audio: { ...prev.audio, engineVolume },
+                          }))
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      label="Effects Volume"
+                      description="Gear shifts, tyre slip, braking, and wind audio."
+                    >
+                      <SliderControl
+                        ariaLabel="Effects Volume"
+                        value={settings.audio.effectsVolume}
+                        min={0}
+                        max={100}
+                        step={1}
+                        suffix="%"
+                        onChange={(effectsVolume) =>
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            audio: { ...prev.audio, effectsVolume },
                           }))
                         }
                       />
