@@ -48,10 +48,16 @@ export interface StructuralMaterial {
   readonly youngsModulusPa: number;
   /** Mass density ρ (kg/m³). */
   readonly densityKgM3: number;
-  /** Ultimate/yield tensile strength limit σ_t (Pa). */
+  /** Ultimate tensile strength limit σ_u,t (Pa). */
   readonly tensileStrengthPa: number;
-  /** Compressive strength limit σ_c (Pa, positive magnitude). */
+  /** Ultimate compressive strength limit σ_u,c (Pa, positive magnitude). */
   readonly compressiveStrengthPa: number;
+  /** Optional tensile yield strength σ_y,t (Pa); defaults to tensileStrengthPa when omitted. */
+  readonly yieldTensilePa?: number;
+  /** Optional compressive yield strength σ_y,c (Pa, positive magnitude); defaults to compressiveStrengthPa when omitted. */
+  readonly yieldCompressivePa?: number;
+  /** Optional dimensionless thin-wall/joint knockdown & local buckling factor in (0, 1] (default 1.0). */
+  readonly sectionBucklingFactor?: number;
   /** Relative structural damping coefficient ratio estimate [0..2]. */
   readonly dampingRatio: number;
   /** Engineering strain at material failure (dimensionless > 0). */
@@ -207,13 +213,25 @@ export interface StructuralEnergySnapshot {
   /** Cumulative mechanical work done by applied external forces (J). */
   externalWorkJ: number;
   /** Cumulative estimated axial damping energy dissipation (J, non-negative). */
+  axialDampingEnergyLossJ: number;
+  /** Cumulative estimated bending damping energy dissipation (J, non-negative). */
+  bendingDampingEnergyLossJ: number;
+  /** Cumulative estimated torsional damping energy dissipation (J, non-negative). */
+  torsionalDampingEnergyLossJ: number;
+  /** Total cumulative damping energy dissipation: axial + bending + torsional (J, non-negative). */
   dampingEnergyLossJ: number;
   /** Cumulative plastic work dissipated permanently after yield (J, non-negative). */
   plasticWorkJ: number;
+  /** Cumulative elastic strain energy released permanently when beams fracture (J, non-negative). */
+  fractureEnergyJ: number;
+  /** Sum of tracked physical energy sinks: damping + plastic + fracture (J, non-negative). */
+  totalPhysicalDissipationJ: number;
   /** Total instantaneous mechanical energy: Ek + Ep + Eb + Et + Eg (J). */
   totalMechanicalEnergyJ: number;
-  /** Net drift relative to (initialEnergy + externalWork - dampingLoss - plasticWork) (J). */
+  /** Net numerical residual: total - (initialEnergy + externalWork - totalPhysicalDissipation) (J). */
   energyBalanceErrorJ: number;
+  /** Explicit alias of energyBalanceErrorJ clarifying numerical residual vs physical dissipation (J). */
+  numericalResidualJ: number;
 }
 
 export interface StructuralDiagnosticsSnapshot {

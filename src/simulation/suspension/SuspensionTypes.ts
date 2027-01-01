@@ -33,4 +33,10 @@ export interface SuspensionState {
   staticRideHeightErrorM: number;
   /** Diagnostic: normalized travel utilization [0..1] toward compression or extension limit. */
   travelUtilization: number;
+  /** Optional Phase 6.0 kinematic camber angle (rad, negative = top tilted inward). */
+  camberAngleRad?: number;
+  /** Optional Phase 6.0 kinematic bump-steer toe angle (rad, positive = toe-in). */
+  toeAngleRad?: number;
+  /** Optional Phase 6.0 anti-roll bar vertical force transfer added to this corner (N). */
+  arbForceN?: number;
 }

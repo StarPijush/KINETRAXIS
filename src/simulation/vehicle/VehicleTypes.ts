@@ -3,6 +3,12 @@ import type { PrincipalInertiaSpec } from '../dynamics/InertiaTensor';
 
 export type WheelCornerId = 'FL' | 'FR' | 'RL' | 'RR';
 export type DrivenAxleLayout = 'RWD' | 'FWD' | 'AWD';
+export type SuspensionLayout =
+  | 'macpherson'
+  | 'double_wishbone'
+  | 'multi_link'
+  | 'solid_axle'
+  | 'torsion_beam';
 
 export const WHEEL_CORNER_IDS: readonly WheelCornerId[] = Object.freeze(['FL', 'FR', 'RL', 'RR']);
 
@@ -50,6 +56,12 @@ export interface AxleSuspensionConfig {
   readonly bumpStopStiffnessNM: number;
   /** Additional progressive bump stop damping (N·s/m). */
   readonly bumpStopDampingNSM: number;
+  /** Optional suspension layout architecture for kinematic camber/toe curves. */
+  readonly layout?: SuspensionLayout;
+  /** Optional anti-roll bar roll-transfer stiffness per axle (N/m per Δx_LR). */
+  readonly antiRollBarStiffnessNM?: number;
+  /** Optional unsprung mass metadata per corner (kg; informational — chassis mass remains single-source). */
+  readonly unsprungMassKg?: number;
 }
 
 export interface WheelCornerConfig {
@@ -94,6 +106,12 @@ export interface SteeringConfig {
   readonly speedSensitiveHalfSpeedMS?: number;
   /** Minimum speed-sensitive steering angle scale factor (0 < scale <= 1). */
   readonly minSpeedSteerScale?: number;
+  /** Mechanical steering gear ratio (steering wheel angle / road wheel angle). */
+  readonly steeringRatio?: number;
+  /** Steering rack travel per radian of road wheel angle (m/rad). */
+  readonly rackTravelMPerRad?: number;
+  /** Mechanical caster trail (m) used to estimate steering self-aligning torque. */
+  readonly casterTrailM?: number;
 }
 
 export interface BrakeConfig {

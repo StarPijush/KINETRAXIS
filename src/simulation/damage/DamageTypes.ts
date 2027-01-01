@@ -162,6 +162,8 @@ export interface VehicleDamageModifiers {
   steerRateFactor: number;
   steerFailed: boolean;
   powertrain: PowertrainDamageModifiers;
+  /** Phase 6.2 total mass (kg) of detached components removed from chassis effective mass. */
+  detachedMassKg?: number;
 }
 
 export interface DetachedComponentRecord {
@@ -170,8 +172,12 @@ export interface DetachedComponentRecord {
   readonly corner?: 'FL' | 'FR' | 'RL' | 'RR';
   readonly massKg: number;
   readonly radiusM: number;
+  readonly widthM?: number;
+  readonly rotationalInertiaKgM2?: number;
+  readonly collisionProxyType?: 'sphere_with_wheel_inertia' | 'sphere_proxy';
   positionWorldM: Vec3;
   linearVelocityWorldMS: Vec3;
+  angularVelocityWorldRadS?: Vec3;
   releasedAtTick: number;
   collisionRegistered: boolean;
 }

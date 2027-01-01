@@ -115,5 +115,31 @@ export class SuspensionUnit {
     out.bumpStopActive = bumpStopActive;
     out.atExtensionLimit = atExtensionLimit;
     out.atCompressionLimit = atCompressionLimit;
+
+    // Layout-differentiated kinematic camber & bump-steer toe approximation
+    const layout = cfg.layout ?? 'double_wishbone';
+    const baseStaticCamberRad = layout === 'solid_axle' ? 0 : layout === 'torsion_beam' ? -0.008 : -0.014;
+    const camberGainPerM =
+      layout === 'double_wishbone'
+        ? -0.42
+        : layout === 'multi_link'
+          ? -0.34
+          : layout === 'macpherson'
+            ? -0.22
+            : layout === 'torsion_beam'
+              ? -0.08
+              : 0.0; // solid_axle has ~0 independent camber gain
+    const toeGainPerM =
+      layout === 'multi_link'
+        ? 0.08
+        : layout === 'double_wishbone'
+          ? 0.04
+          : layout === 'macpherson'
+            ? 0.06
+            : layout === 'torsion_beam'
+              ? 0.02
+              : 0.0;
+    out.camberAngleRad = clampFinite(baseStaticCamberRad + camberGainPerM * clampedCompression, -0.14, 0.06, 0);
+    out.toeAngleRad = clampFinite(toeGainPerM * clampedCompression, -0.04, 0.04, 0);
   }
 }

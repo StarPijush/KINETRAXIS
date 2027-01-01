@@ -1,4 +1,5 @@
 import { clampFinite } from '../core/SimulationTypes';
+import { isValidRoadSurfaceId } from '../surfaces/RoadSurfaceTypes';
 import type { RejectedCommandDiagnostic, SimulationCommand } from './SimulationCommands';
 
 export interface CommandValidationContext {
@@ -163,12 +164,112 @@ export function validateAndNormalizeCommand(
       };
     }
 
+    case 'GEAR_UP':
+    case 'GEAR_DOWN':
+    case 'SHUTDOWN_ENGINE':
     case 'START_ENGINE':
     case 'RESTART_ENGINE': {
       return {
         valid: true,
         clamped: false,
         command: { ...base, type },
+      };
+    }
+
+    case 'SET_IGNITION': {
+      if (typeof candidate.on !== 'boolean') {
+        return {
+          valid: false,
+          diagnostic: {
+            sequence: seq,
+            type,
+            code: 'INVALID_VALUE',
+            reason: 'SET_IGNITION "on" must be a boolean.',
+          },
+        };
+      }
+      return {
+        valid: true,
+        clamped: false,
+        command: { ...base, type, on: candidate.on },
+      };
+    }
+
+    case 'SET_SURFACE': {
+      if (!isValidRoadSurfaceId(candidate.surfaceId)) {
+        return {
+          valid: false,
+          diagnostic: {
+            sequence: seq,
+            type,
+            code: 'INVALID_VALUE',
+            reason: `SET_SURFACE surfaceId "${String(candidate.surfaceId)}" is not a supported road surface.`,
+          },
+        };
+      }
+      return {
+        valid: true,
+        clamped: false,
+        command: { ...base, type, surfaceId: candidate.surfaceId },
+      };
+    }
+
+    case 'SET_ABS_ENABLED': {
+      if (typeof candidate.enabled !== 'boolean') {
+        return {
+          valid: false,
+          diagnostic: {
+            sequence: seq,
+            type,
+            code: 'INVALID_VALUE',
+            reason: 'SET_ABS_ENABLED "enabled" must be a boolean.',
+          },
+        };
+      }
+      return {
+        valid: true,
+        clamped: false,
+        command: { ...base, type, enabled: candidate.enabled },
+      };
+    }
+
+    case 'SET_DIFFERENTIAL_TYPE': {
+      const dt = candidate.differentialType;
+      if (dt !== 'open' && dt !== 'lsd' && dt !== 'locked') {
+        return {
+          valid: false,
+          diagnostic: {
+            sequence: seq,
+            type,
+            code: 'INVALID_VALUE',
+            reason: `SET_DIFFERENTIAL_TYPE must be 'open', 'lsd', or 'locked' (got "${String(dt)}").`,
+          },
+        };
+      }
+      return {
+        valid: true,
+        clamped: false,
+        command: { ...base, type, differentialType: dt },
+      };
+    }
+
+    case 'REFUEL': {
+      const liters = candidate.liters;
+      if (liters !== undefined && (typeof liters !== 'number' || !Number.isFinite(liters) || liters < 0)) {
+        return {
+          valid: false,
+          diagnostic: {
+            sequence: seq,
+            type,
+            code: 'INVALID_VALUE',
+            reason: 'REFUEL liters must be a finite non-negative number when provided.',
+          },
+        };
+      }
+      return {
+        valid: true,
+        clamped: false,
+        command: liters === undefined ? { ...base, type } : { ...base, type, liters },
       };
     }
 

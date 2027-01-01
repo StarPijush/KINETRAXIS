@@ -1,5 +1,10 @@
+import type { AbsPhase } from '../braking/BrakeSystem';
 import type {
+  DifferentialType,
   EngineOperatingStatus,
+  EngineOperationState,
+  GearboxShiftOutcome,
+  GearboxShiftPhase,
   GearIndex,
   ShiftRejectionInfo,
   SimulationStatus,
@@ -7,6 +12,10 @@ import type {
   StarterFeedbackInfo,
 } from '../core/SimulationTypes';
 import type { SimulationDiagnosticsReport } from '../diagnostics/SimulationDiagnostics';
+import type { DamageSnapshot } from '../damage/DamageTypes';
+import type { StructuralSnapshot } from '../structural/StructuralTypes';
+import type { RoadSurfaceId } from '../surfaces/RoadSurfaceTypes';
+import type { SuspensionLayout } from '../vehicle/VehicleTypes';
 import type { SNAPSHOT_PROTOCOL_ID, SNAPSHOT_SCHEMA_VERSION } from './SnapshotVersion';
 
 export interface WheelSnapshot {
@@ -115,6 +124,125 @@ export interface VehicleSnapshot {
   readonly diagnostics: VehicleDiagnosticsSnapshot;
 }
 
+export interface DrivingTelemetrySnapshot {
+  // Engine 8-state machine & electrical/mechanical condition
+  readonly engineOperationState: EngineOperationState;
+  readonly ignitionOn: boolean;
+  readonly batteryCharge: number;
+  readonly batteryVoltageV: number;
+  readonly starterHealth: number;
+  readonly oilPressureKpa: number;
+  readonly engineFailureReason: string | null;
+  // Thermal state (°C)
+  readonly coolantTempC: number;
+  readonly oilTempC: number;
+  readonly intakeTempC: number;
+  readonly exhaustTempC: number;
+  readonly transmissionTempC: number;
+  readonly clutchTempC: number;
+  readonly brakeDiscTempC: readonly [number, number, number, number];
+  readonly brakeFluidTempC: number;
+  readonly brakeFluidBoiling: boolean;
+  readonly tyreTempC: readonly [number, number, number, number];
+  // Clutch wear & bite
+  readonly clutchWear: number;
+  readonly clutchSlipPowerW: number;
+  readonly clutchMaxCapacityNm: number;
+  readonly clutchBitePointPedal: number;
+  readonly clutchOverheated: boolean;
+  readonly clutchFailed: boolean;
+  // Gearbox synchro & abuse
+  readonly shiftPhase: GearboxShiftPhase;
+  readonly synchroWear: number;
+  readonly grindCount: number;
+  readonly missedShiftCount: number;
+  readonly reverseAbuseCount: number;
+  readonly lastReverseAbuseLoadNm: number;
+  readonly lastShiftOutcome: GearboxShiftOutcome;
+  // Differential
+  readonly differentialType: DifferentialType;
+  readonly leftWheelTorqueNm: number;
+  readonly rightWheelTorqueNm: number;
+  readonly wheelSpeedDiffRadS: number;
+  readonly windupTorqueNm: number;
+  // Road surface
+  readonly roadSurfaceId: RoadSurfaceId;
+  readonly roadSurfaceMu: number;
+  // Brakes & ABS
+  readonly absEnabled: boolean;
+  readonly absActive: boolean;
+  readonly absPhases: readonly [AbsPhase, AbsPhase, AbsPhase, AbsPhase];
+  readonly brakeLinePressureBar: number;
+  readonly brakeFadeFactor: readonly [number, number, number, number];
+  readonly brakePadWear: readonly [number, number, number, number];
+  // Tyres
+  readonly tyreWear: readonly [number, number, number, number];
+  readonly tyrePressureBar: readonly [number, number, number, number];
+  readonly tyreAquaplaningFactor: readonly [number, number, number, number];
+  readonly tyreCamberAngleRad: readonly [number, number, number, number];
+  readonly tyrePunctured: readonly [boolean, boolean, boolean, boolean];
+  // Suspension & ARBs
+  readonly frontSuspensionLayout: SuspensionLayout;
+  readonly rearSuspensionLayout: SuspensionLayout;
+  readonly frontArbTransferN: number;
+  readonly rearArbTransferN: number;
+  // Steering feedback
+  readonly steeringRackPositionM: number;
+  readonly steeringAligningTorqueNm: number;
+  // Fuel tank & consumption (Phase 6.2)
+  readonly fuelLiters?: number;
+  readonly fuelCapacityLiters?: number;
+  readonly fuelLevelPct?: number;
+  readonly fuelMassKg?: number;
+  readonly fuelFlowLPerH?: number;
+  readonly instantConsumptionLPer100Km?: number | null;
+  readonly averageConsumptionLPer100Km?: number | null;
+  readonly estimatedRangeKm?: number | null;
+  readonly fuelEmpty?: boolean;
+  readonly lowFuelWarning?: boolean;
+  // Phase 6.3 thermal, cooling, lubrication, drivetrain, environment & VFX telemetry
+  readonly engineBlockTempC?: number;
+  readonly radiatorTempC?: number;
+  readonly coolantFlowLPerMin?: number;
+  readonly coolantLevelL?: number;
+  readonly coolantCapacityL?: number;
+  readonly coolantPressureKpa?: number;
+  readonly coolantBoiling?: boolean;
+  readonly thermostatOpening?: number;
+  readonly thermostatMode?: 'normal' | 'stuck_open' | 'stuck_closed';
+  readonly fanActive?: boolean;
+  readonly coolingStatus?: 'WARMING_UP' | 'NORMAL' | 'OVERHEATING' | 'BOILING' | 'LOW_COOLANT' | 'FAULT';
+  readonly oilLevelL?: number;
+  readonly oilCapacityL?: number;
+  readonly oilViscosityCSt?: number;
+  readonly oilStarved?: boolean;
+  readonly lubricationEffectiveness?: number;
+  readonly gearboxTempC?: number;
+  readonly differentialTempC?: number;
+  readonly brakePadTempC?: readonly [number, number, number, number];
+  readonly tyreTreadTempC?: readonly [number, number, number, number];
+  readonly tyreCarcassTempC?: readonly [number, number, number, number];
+  readonly ambientTempC?: number;
+  readonly altitudeM?: number;
+  readonly airDensityKgM3?: number;
+  readonly radiatorAirflowMS?: number;
+  readonly engineBayAirflowMS?: number;
+  readonly isWetSurface?: boolean;
+  readonly thermalVfx?: {
+    readonly brakeDiscGlow: readonly [number, number, number, number];
+    readonly engineHeatHaze: number;
+    readonly radiatorSteam: number;
+    readonly exhaustHeat: number;
+    readonly tyreSmoke: readonly [number, number, number, number];
+  };
+  readonly thermalDiagnostics?: {
+    readonly allFinite: boolean;
+    readonly invalidFieldCount: number;
+    readonly coolingSensorValid: boolean;
+    readonly oilSensorValid: boolean;
+  };
+}
+
 /**
  * Immutable, versioned simulation snapshot emitted from the worker/runtime.
  * Safe for structured cloning, transferable binary packing, or UI read-only binding.
@@ -155,4 +283,7 @@ export interface SimulationSnapshot {
   readonly starterLastFeedback?: StarterFeedbackInfo | null;
   readonly diagnostics: SimulationDiagnosticsReport;
   readonly vehicle?: VehicleSnapshot;
+  readonly structural?: StructuralSnapshot;
+  readonly damage?: DamageSnapshot;
+  readonly telemetry?: DrivingTelemetrySnapshot;
 }

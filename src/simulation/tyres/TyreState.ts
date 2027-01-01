@@ -16,6 +16,15 @@ export function createInitialTyreState(): TyreState {
     frictionUtilization: 0,
     combinedLimitApplied: false,
     forceWorldN: vec3(),
+    targetSlipRatio: 0,
+    targetSlipAngleRad: 0,
+    targetLongForceN: 0,
+    targetLatForceN: 0,
+    relaxedSlipRatio: 0,
+    relaxedSlipAngleRad: 0,
+    relaxedLongForceN: 0,
+    relaxedLatForceN: 0,
+    relaxationLengthM: 0,
   };
 }
 
@@ -35,4 +44,13 @@ export function resetTyreState(state: TyreState): void {
   state.forceWorldN.x = 0;
   state.forceWorldN.y = 0;
   state.forceWorldN.z = 0;
+  state.targetSlipRatio = 0;
+  state.targetSlipAngleRad = 0;
+  state.targetLongForceN = 0;
+  state.targetLatForceN = 0;
+  state.relaxedSlipRatio = 0;
+  state.relaxedSlipAngleRad = 0;
+  state.relaxedLongForceN = 0;
+  state.relaxedLatForceN = 0;
+  state.relaxationLengthM = 0;
 }

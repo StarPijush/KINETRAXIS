@@ -1,8 +1,8 @@
 import { createKx01VehicleConfig } from '../../vehicle/VehicleConfig';
 import type { VehicleConfig } from '../../vehicle/VehicleTypes';
-import { createStructuralBeamSpec } from '../StructuralBeam';
+import { createStructuralBeamSpec, deriveBeamLimitsFromMaterial } from '../StructuralBeam';
 import { StructuralGraph } from '../StructuralGraph';
-import { DEFAULT_STRUCTURAL_MATERIALS } from '../StructuralMaterial';
+import { DEFAULT_STRUCTURAL_MATERIALS, getStructuralMaterial } from '../StructuralMaterial';
 import { createStructuralNodeSpec } from '../StructuralNode';
 import type {
   ParameterProvenance,
@@ -38,6 +38,8 @@ export interface KX01ChassisPrototypeMetadata {
   readonly comOffsetXM: number;
   readonly nominalComHeightM: number;
   readonly targetMassKg: number;
+  readonly materialId: string;
+  readonly effectiveSectionFactor: number;
   readonly provenance: ParameterProvenance;
   readonly notes: readonly string[];
 }
@@ -70,6 +72,8 @@ export function buildKX01StructuralChassis(
   const kScale = options.stiffnessScale ?? 1.0;
   const cScale = options.dampingScale ?? 1.0;
   const matId = options.materialId ?? 'chassis_spaceframe_proto';
+  const material = getStructuralMaterial(matId) ?? DEFAULT_STRUCTURAL_MATERIALS.chassis_spaceframe_proto;
+  const effectiveSectionFactor = material.sectionBucklingFactor ?? 1.0;
 
   // Exact repository geometry (ISO 8855 chassis-local frame: +X forward, +Y left, +Z up)
   const halfLen = c.lengthM * 0.5; // +2.09 m nose / -2.09 m tail
@@ -165,7 +169,7 @@ export function buildKX01StructuralChassis(
     }),
   );
 
-  // Beam builder helpers with clear region stiffness/damping/area/limit tuning
+  // Beam builder helpers deriving limits exclusively from the authoritative StructuralMaterial
   const beams: StructuralBeamSpec[] = [];
   let beamSeq = 0;
   const addBeam = (
@@ -176,10 +180,8 @@ export function buildKX01StructuralChassis(
     stiffnessNM: number,
     dampingNSM: number,
     areaM2: number,
-    maxTensionN: number,
-    maxCompressionN: number,
-    breakStrain = 0.25,
   ) => {
+    const derived = deriveBeamLimitsFromMaterial(material, areaM2);
     beamSeq += 1;
     beams.push(
       createStructuralBeamSpec({
@@ -187,26 +189,28 @@ export function buildKX01StructuralChassis(
         nodeAId: a,
         nodeBId: b,
         groupId,
-        materialId: matId,
+        materialId: material.id,
         stiffnessNM: stiffnessNM * kScale,
         dampingNSM: dampingNSM * cScale,
         crossSectionAreaM2: areaM2,
-        maxTensionN,
-        maxCompressionN,
-        breakStrain,
+        maxTensionN: derived.maxTensionN,
+        maxCompressionN: derived.maxCompressionN,
+        breakStrain: derived.breakStrain,
+        hardeningRatio: derived.hardeningRatio,
+        fractureStressMultiplier: derived.fractureStressMultiplier,
         mode: 'normal',
       }),
     );
   };
 
   const addRail = (a: string, b: string, groupId: string) =>
-    addBeam('rail', a, b, groupId, 3.6e6, 2.2e3, 1.4e-3, 190_000, 150_000, 0.28);
+    addBeam('rail', a, b, groupId, 3.6e6, 2.2e3, 1.4e-3);
   const addCross = (a: string, b: string, groupId: string) =>
-    addBeam('xmem', a, b, groupId, 2.9e6, 1.8e3, 1.1e-3, 160_000, 130_000, 0.26);
+    addBeam('xmem', a, b, groupId, 2.9e6, 1.8e3, 1.1e-3);
   const addCage = (a: string, b: string, groupId: string) =>
-    addBeam('cage', a, b, groupId, 2.5e6, 1.6e3, 9.5e-4, 140_000, 110_000, 0.25);
+    addBeam('cage', a, b, groupId, 2.5e6, 1.6e3, 9.5e-4);
   const addBrace = (a: string, b: string, groupId: string) =>
-    addBeam('brc', a, b, groupId, 1.9e6, 1.3e3, 7.5e-4, 110_000, 85_000, 0.24);
+    addBeam('brc', a, b, groupId, 1.9e6, 1.3e3, 7.5e-4);
 
   // Helper adding 3D box frame + shear diagonals between two 4-node bulkheads (ll, lr, ul, ur)
   const connectBay = (
@@ -384,10 +388,13 @@ export function buildKX01StructuralChassis(
       comOffsetXM: c.centerOfMassOffsetM.x,
       nominalComHeightM: c.nominalComHeightM,
       targetMassKg: c.massKg,
+      materialId: material.id,
+      effectiveSectionFactor,
       provenance: 'ESTIMATED',
       notes: [
         'Envelope, wheelbase, track widths, CoM offset, and total mass match createKx01VehicleConfig().',
-        'Internal bay coordinates, bending stiffnesses, torsional stiffnesses, damping, cross-sections, and yield limits are prototype estimates.',
+        `All beam yield, fracture, and hardening limits derive strictly from material '${material.id}' via deriveBeamLimitsFromMaterial().`,
+        'Internal bay coordinates, bending stiffnesses, torsional stiffnesses, damping, and cross-sections are prototype estimates.',
         'Not certified crash data or full 3D finite-element analysis.',
       ],
     },

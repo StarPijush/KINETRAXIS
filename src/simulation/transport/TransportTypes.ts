@@ -97,6 +97,10 @@ export const ENGINE_STATUS_CODES = {
   REV_LIMITED: 4,
   OVER_REV: 5,
   STARTING: 6,
+  CRANKING: 7,
+  STALLING: 8,
+  SHUTTING_DOWN: 9,
+  FAILED: 10,
 } as const;
 
 export function writeSnapshotToFloat64View(

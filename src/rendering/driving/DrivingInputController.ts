@@ -30,6 +30,8 @@ export interface DrivingActionCallbacks {
   onReset?: () => void;
   onStartEngine?: () => void;
   onRestartEngine?: () => void;
+  onToggleIgnition?: () => void;
+  onShutdownEngine?: () => void;
   onTogglePause?: () => void;
   onTogglePauseMenu?: () => void;
   onCycleCamera?: () => void;
@@ -332,6 +334,16 @@ export class DrivingInputController {
     this.actions.onRestartEngine?.();
   }
 
+  public toggleIgnition(): void {
+    if (!this.active || this.disposed) return;
+    this.actions.onToggleIgnition?.();
+  }
+
+  public shutdownEngine(): void {
+    if (!this.active || this.disposed) return;
+    this.actions.onShutdownEngine?.();
+  }
+
   // ---- Keyboard API ----
 
   public handleKeyDown(event: KeyEventLike): boolean {
@@ -385,6 +397,23 @@ export class DrivingInputController {
         } else {
           this.actions.onRestartEngine?.();
         }
+        return true;
+      }
+      if (code === 'KeyK') {
+        this.actions.onToggleIgnition?.();
+        return true;
+      }
+      if (code === 'KeyO') {
+        this.actions.onShutdownEngine?.();
+        return true;
+      }
+      if (code === 'Digit0') {
+        this.sink.selectGear(0);
+        return true;
+      }
+      if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4' || code === 'Digit5' || code === 'Digit6') {
+        const gear = Number(code.charAt(5)) as GearIndex;
+        this.sink.selectGear(gear);
         return true;
       }
       if (code === 'KeyC') {

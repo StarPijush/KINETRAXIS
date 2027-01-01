@@ -1,4 +1,12 @@
-import { assertFiniteNonNegative, assertFinitePositive } from './SimulationTypes';
+import {
+  assertFiniteNonNegative,
+  assertFinitePositive,
+  type DifferentialType,
+  type ReverseLockoutType,
+  type ShiftMode,
+} from './SimulationTypes';
+import type { RoadSurfaceId } from '../surfaces/RoadSurfaceTypes';
+import type { StructuralSimulationMode } from '../structural/StructuralTypes';
 
 export const DEFAULT_SIMULATION_HZ = 120 as const;
 export const DEFAULT_FIXED_DT_S = 1 / DEFAULT_SIMULATION_HZ;
@@ -67,6 +75,36 @@ export interface SimulationConfig {
   maxSnapshotWarnings: number;
   /** Preferred transport mode; falls back safely to transferable if SharedArrayBuffer unavailable. */
   preferredTransport: TransportMode;
+  /** Optional structural simulation mode (default `'rigid_body'`, leaving production physics unchanged). */
+  simulationMode?: StructuralSimulationMode;
+  /** Optional flag enabling VehicleDamageSystem in `hybrid_test` mode (default `false`). */
+  enableExperimentalDamage?: boolean;
+  /** Phase 6.0 shift physics mode: `'manual_interlock'` preserves legacy interlocks; `'mechanical_realistic'` enables clutchless/synchro/grinding/reverse-abuse physics. */
+  shiftMode?: ShiftMode;
+  /** Reverse-gear lockout mechanism type (`'electronic_lockout' | 'blocker_ring' | 'none'`). */
+  reverseLockoutType?: ReverseLockoutType;
+  /** Enable slip-ratio ABS controller per wheel (default `true`). */
+  enableAbs?: boolean;
+  /** Enable energy-coupled VehicleThermalSystem (default `true`). */
+  enableThermalSystem?: boolean;
+  /** Feed thermal fade/wear/pressure back into powertrain, brakes, clutch, tyres (default `true`). */
+  enableThermalConsequences?: boolean;
+  /** Enable driveline backlash deadzone & wind-up spring (default `false` for sawtooth-free baseline). */
+  enableDrivelineBacklash?: boolean;
+  /** Optional differential architecture override (`'open' | 'lsd' | 'locked'`). */
+  differentialTypeOverride?: DifferentialType;
+  /** Initial road surface ID (default `'dry_asphalt'`). */
+  roadSurfaceId?: RoadSurfaceId;
+  /** Ambient air temperature in °C (default `22`). */
+  ambientTempC?: number;
+  /** Clutch bite zone start pedal position [0..1] (engagement starts rising here; default `0.94`). */
+  clutchBiteStartPedal?: number;
+  /** Clutch bite zone end pedal position [0..1] (full engagement reached here; default `0.06`). */
+  clutchBiteEndPedal?: number;
+  /** Fuel tank volume in litres (default `55`, estimated). */
+  fuelTankCapacityLiters?: number;
+  /** Initial fuel fill level fraction [0..1] (default `1.0`). */
+  initialFuelLevelFraction?: number;
 }
 
 export function createDefaultSimulationConfig(
@@ -103,6 +141,21 @@ export function createDefaultSimulationConfig(
     starterFeedbackHoldTicks: overrides?.starterFeedbackHoldTicks ?? Math.round(fixedHz * 2.5),
     maxSnapshotWarnings: overrides?.maxSnapshotWarnings ?? 16,
     preferredTransport: overrides?.preferredTransport ?? 'transferable',
+    simulationMode: overrides?.simulationMode ?? 'rigid_body',
+    enableExperimentalDamage: overrides?.enableExperimentalDamage ?? false,
+    shiftMode: overrides?.shiftMode ?? 'manual_interlock',
+    reverseLockoutType: overrides?.reverseLockoutType ?? 'blocker_ring',
+    enableAbs: overrides?.enableAbs ?? true,
+    enableThermalSystem: overrides?.enableThermalSystem ?? true,
+    enableThermalConsequences: overrides?.enableThermalConsequences ?? true,
+    enableDrivelineBacklash: overrides?.enableDrivelineBacklash ?? false,
+    differentialTypeOverride: overrides?.differentialTypeOverride,
+    roadSurfaceId: overrides?.roadSurfaceId ?? 'dry_asphalt',
+    ambientTempC: overrides?.ambientTempC ?? 22,
+    clutchBiteStartPedal: overrides?.clutchBiteStartPedal ?? 0.94,
+    clutchBiteEndPedal: overrides?.clutchBiteEndPedal ?? 0.06,
+    fuelTankCapacityLiters: overrides?.fuelTankCapacityLiters ?? 55,
+    initialFuelLevelFraction: overrides?.initialFuelLevelFraction ?? 1.0,
   };
   validateSimulationConfig(cfg);
   return cfg;
@@ -162,5 +215,13 @@ export function validateSimulationConfig(config: SimulationConfig): void {
   }
   if (!Number.isInteger(config.maxSnapshotWarnings) || config.maxSnapshotWarnings <= 0) {
     throw new RangeError('maxSnapshotWarnings must be a positive integer.');
+  }
+  if (
+    config.simulationMode !== undefined &&
+    config.simulationMode !== 'rigid_body' &&
+    config.simulationMode !== 'structural_prototype' &&
+    config.simulationMode !== 'hybrid_test'
+  ) {
+    throw new RangeError(`simulationMode '${String(config.simulationMode)}' is invalid.`);
   }
 }

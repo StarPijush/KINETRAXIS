@@ -6,6 +6,17 @@ import type { WheelAssemblyState } from './WheelTypes';
 const TWO_PI = Math.PI * 2;
 const MAX_WHEEL_OMEGA_RAD_S = 450; // ~140 m/s (~500 km/h) safety cap against invalid impulse
 
+export interface TyreStepModifiers {
+  readonly gripScale?: number;
+  readonly rollingResistanceScale?: number;
+  readonly brakingGripScale?: number;
+  readonly lateralGripScale?: number;
+  readonly sinkageDragCoeff?: number;
+  readonly camberAngleRad?: number;
+  readonly waterFilmDepthMm?: number;
+  readonly pressureBar?: number;
+}
+
 /**
  * Single wheel assembly integrating rotational dynamics:
  *
@@ -45,6 +56,7 @@ export class WheelAssembly {
     outTyre: WheelAssemblyState['tyre'],
     bearingDragAddNm = 0,
     viscousDragFactor = 1,
+    tyreMods?: TyreStepModifiers,
   ): {
     nextOmega: number;
     alpha: number;
@@ -55,8 +67,17 @@ export class WheelAssembly {
   } {
     const cfg = this.config;
     const omega = sanitizeFinite(startOmega, 0);
+    // Snapshot prior relaxation memory so bisection probes never double-advance relaxation within one substep
+    const prevRelaxFx = outTyre.relaxedLongForceN ?? 0;
+    const prevRelaxFy = outTyre.relaxedLatForceN ?? 0;
+    const prevRelaxKappa = outTyre.relaxedSlipRatio ?? 0;
+    const prevRelaxAlpha = outTyre.relaxedSlipAngleRad ?? 0;
     const evalTyreAt = (w: number): number => {
       if (!inContact) return 0;
+      outTyre.relaxedLongForceN = prevRelaxFx;
+      outTyre.relaxedLatForceN = prevRelaxFy;
+      outTyre.relaxedSlipRatio = prevRelaxKappa;
+      outTyre.relaxedSlipAngleRad = prevRelaxAlpha;
       this.tyreModel.evaluateInto(outTyre, {
         normalLoadN: normalForceN,
         roadFrictionMu,
@@ -65,6 +86,16 @@ export class WheelAssembly {
         wheelRadiusM: cfg.radiusM,
         localLongVelocityMS,
         localLatVelocityMS,
+        gripScale: tyreMods?.gripScale,
+        rollingResistanceScale: tyreMods?.rollingResistanceScale,
+        brakingGripScale: tyreMods?.brakingGripScale,
+        lateralGripScale: tyreMods?.lateralGripScale,
+        sinkageDragCoeff: tyreMods?.sinkageDragCoeff,
+        camberAngleRad: tyreMods?.camberAngleRad,
+        waterFilmDepthMm: tyreMods?.waterFilmDepthMm,
+        pressureBar: tyreMods?.pressureBar,
+        relaxationDtS: dtS,
+        relaxLongitudinal: false,
       });
       return sanitizeFinite(outTyre.reactionTorqueNm, 0);
     };
@@ -267,6 +298,7 @@ export class WheelAssembly {
     dtS: number,
     bearingDragAddNm = 0,
     viscousDragFactor = 1,
+    tyreMods?: TyreStepModifiers,
   ): void {
     const cfg = this.config;
     const effectiveDrive = cfg.isDriven ? sanitizeFinite(driveTorqueNm, 0) : 0;
@@ -285,6 +317,7 @@ export class WheelAssembly {
       state.tyre,
       bearingDragAddNm,
       viscousDragFactor,
+      tyreMods,
     );
 
     if (res.lockedByBrake) {
@@ -385,6 +418,7 @@ export class WheelAssembly {
     brakeTorqueMagNm: number,
     dtS: number,
     scratchTyre: WheelAssemblyState['tyre'],
+    tyreMods?: TyreStepModifiers,
   ): number {
     const cfg = this.config;
     const inContact = state.contact.inContact;
@@ -406,6 +440,9 @@ export class WheelAssembly {
         state.tyre.localLatVelocityMS,
         subDtS,
         scratchTyre,
+        0,
+        1,
+        tyreMods,
       );
       omega = res.nextOmega;
     }

@@ -13,6 +13,8 @@ import type {
   AudioSettings,
   DashboardSettings,
   DrivingControlSettings,
+  GraphicsSettings,
+  QualityTier,
   SpeedUnit,
 } from '../../data/settings';
 import {
@@ -36,6 +38,8 @@ import {
   type LongitudinalAnomalyCounters,
 } from '../../simulation/diagnostics/LongitudinalDiagnostics';
 import { DrivingHUD } from './DrivingHUD';
+import { WorldMapOverlay } from './WorldMapOverlay';
+import { computeIsoHeadingRad } from '../../rendering/driving/CoordinateMapping';
 import {
   formatGearLabel,
   type DiagnosticCaptureMeta,
@@ -49,6 +53,8 @@ interface DrivingScreenProps {
   audioSettings: AudioSettings;
   dashboardSettings: DashboardSettings;
   speedUnit: SpeedUnit;
+  graphicsSettings?: GraphicsSettings;
+  onUpdateGraphicsQuality?: (tier: QualityTier) => void;
   onUpdateDrivingControls: (patch: Partial<DrivingControlSettings>) => void;
   onUpdateAudioSettings: (patch: Partial<AudioSettings>) => void;
   onUpdateDashboardSettings: (patch: Partial<DashboardSettings>) => void;
@@ -82,6 +88,8 @@ export function DrivingScreen({
   audioSettings,
   dashboardSettings,
   speedUnit,
+  graphicsSettings,
+  onUpdateGraphicsQuality,
   onUpdateDrivingControls,
   onUpdateAudioSettings,
   onUpdateDashboardSettings,
@@ -95,6 +103,9 @@ export function DrivingScreen({
 }: DrivingScreenProps) {
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
+  );
   const [hudSnapshot, setHudSnapshot] = useState<SimulationSnapshot | null>(null);
   const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => audioManager.isUnlocked());
   const [odometerState, setOdometerState] = useState<OdometerSnapshotState>({
@@ -301,6 +312,41 @@ export function DrivingScreen({
     sessionRef.current?.startEngine();
   }, [handleUnlockAudio]);
 
+  const handleToggleIgnition = useCallback(() => {
+    const currentlyOn = hudSnapshot?.telemetry?.ignitionOn ?? true;
+    sessionRef.current?.setIgnition(!currentlyOn);
+  }, [hudSnapshot?.telemetry?.ignitionOn]);
+
+  const handleShutdownEngine = useCallback(() => {
+    sessionRef.current?.shutdownEngine();
+  }, []);
+
+  const handleRefuel = useCallback(() => {
+    sessionRef.current?.refuel();
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {
+        // Ignore browser fullscreen rejection
+      });
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {
+        // Ignore browser fullscreen rejection (e.g. iframe policy)
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
   const handleResetTripA = useCallback(() => {
     odometerRef.current?.resetTripA();
     if (odometerRef.current) setOdometerState(odometerRef.current.getState());
@@ -409,6 +455,13 @@ export function DrivingScreen({
           handleUnlockAudio();
           audioManager.triggerEngineRestart();
           session.startEngine();
+        },
+        onToggleIgnition: () => {
+          const ignOn = latestSnapshotRef.current?.telemetry?.ignitionOn ?? true;
+          session.setIgnition(!ignOn);
+        },
+        onShutdownEngine: () => {
+          session.shutdownEngine();
         },
         onTogglePause: () => handleTogglePause(),
         onTogglePauseMenu: () => handleTogglePause(),
@@ -715,6 +768,25 @@ export function DrivingScreen({
         onSelectGear={(g: GearIndex) => inputRef.current?.selectGear(g)}
         onShiftUp={() => inputRef.current?.shiftUp()}
         onShiftDown={() => inputRef.current?.shiftDown()}
+        graphicsSettings={graphicsSettings}
+        isFullscreen={isFullscreen}
+        onUpdateGraphicsQuality={onUpdateGraphicsQuality}
+        onToggleFullscreen={handleToggleFullscreen}
+        onToggleIgnition={handleToggleIgnition}
+        onShutdownEngine={handleShutdownEngine}
+        onRefuel={handleRefuel}
+      />
+
+      {/* Compact open-world minimap & interactive route planner */}
+      <WorldMapOverlay
+        vehicleX={-(hudSnapshot?.vehicle?.positionWorldM.y ?? 0)}
+        vehicleZ={hudSnapshot?.vehicle?.positionWorldM.x ?? 0}
+        vehicleHeadingRad={
+          hudSnapshot?.vehicle?.orientation
+            ? computeIsoHeadingRad(hudSnapshot.vehicle.orientation)
+            : 0
+        }
+        roadNetwork={onBindSceneRef.current?.getOpenWorldRoads() ?? undefined}
       />
 
       {/* Initializing overlay */}

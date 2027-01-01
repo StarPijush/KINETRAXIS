@@ -1,9 +1,15 @@
 import type { DrivetrainRuntimeProfile } from '../../engineering/drivetrain/DrivetrainTypes';
 import type { EngineRuntimeProfile } from '../../engineering/engine/compiler/EngineRuntimeProfile';
 import type { SimulationConfig, TransportMode } from '../../simulation/core/SimulationConfig';
-import type { GearIndex, SimulationErrorPayload, SimulationStatus } from '../../simulation/core/SimulationTypes';
+import type {
+  DifferentialType,
+  GearIndex,
+  SimulationErrorPayload,
+  SimulationStatus,
+} from '../../simulation/core/SimulationTypes';
 import type { SimulationDiagnosticsReport } from '../../simulation/diagnostics/SimulationDiagnostics';
 import type { SimulationSnapshot } from '../../simulation/snapshots/SimulationSnapshot';
+import type { RoadSurfaceId } from '../../simulation/surfaces/RoadSurfaceTypes';
 import type { VehicleConfig } from '../../simulation/vehicle/VehicleTypes';
 import {
   SimulationWorkerClient,
@@ -32,6 +38,9 @@ export interface DrivingSessionState {
   snapshotCount: number;
   lastSnapshotAtMs: number;
   staleSnapshot: boolean;
+  lastTick?: number;
+  invalidSnapshotCount?: number;
+  tickRollbackCount?: number;
   error: SimulationErrorPayload | null;
   lastDiagnostics: SimulationDiagnosticsReport | null;
 }
@@ -56,6 +65,14 @@ export interface SimulationWorkerClientPort {
   setHandbrake(value: number): void;
   setSteering(value: number): void;
   selectGear(gear: GearIndex): void;
+  gearUp?(): void;
+  gearDown?(): void;
+  setIgnition?(on: boolean): void;
+  shutdownEngine?(): void;
+  setSurface?(surfaceId: RoadSurfaceId): void;
+  setAbsEnabled?(enabled: boolean): void;
+  setDifferentialType?(differentialType: DifferentialType): void;
+  refuel?(liters?: number): void;
   startEngine?(): void;
   restartEngine(): void;
   dispose(): void;
@@ -111,6 +128,9 @@ export class DrivingWorkerSession implements DrivingCommandSink {
       snapshotCount: 0,
       lastSnapshotAtMs: 0,
       staleSnapshot: false,
+      lastTick: -1,
+      invalidSnapshotCount: 0,
+      tickRollbackCount: 0,
       error: null,
       lastDiagnostics: null,
     };
@@ -166,10 +186,34 @@ export class DrivingWorkerSession implements DrivingCommandSink {
       onSnapshot: (snapshot) => {
         if (this.disposed) return;
         const now = this.nowMs();
+        const isFiniteOrAbsent = (v: unknown): boolean => v === undefined || Number.isFinite(v);
+        const isFiniteCore =
+          Number.isFinite(snapshot.tick) &&
+          isFiniteOrAbsent(snapshot.engineRpm) &&
+          isFiniteOrAbsent(snapshot.estimatedLongitudinalSpeedMS) &&
+          (!snapshot.vehicle ||
+            (Number.isFinite(snapshot.vehicle.positionWorldM.x) &&
+              Number.isFinite(snapshot.vehicle.positionWorldM.y) &&
+              Number.isFinite(snapshot.vehicle.positionWorldM.z) &&
+              Number.isFinite(snapshot.vehicle.diagnostics.forwardSpeedMS)));
+        if (!isFiniteCore) {
+          this.updateState({
+            invalidSnapshotCount: (this.state.invalidSnapshotCount ?? 0) + 1,
+          });
+          return;
+        }
+        const prevTick = this.state.lastTick ?? -1;
+        if (prevTick >= 0 && snapshot.tick < prevTick) {
+          this.updateState({
+            tickRollbackCount: (this.state.tickRollbackCount ?? 0) + 1,
+          });
+          return;
+        }
         this.state = {
           ...this.state,
           snapshotCount: this.state.snapshotCount + 1,
           lastSnapshotAtMs: now,
+          lastTick: snapshot.tick,
           staleSnapshot: false,
           currentGear: snapshot.selectedGear,
         };
@@ -248,6 +292,7 @@ export class DrivingWorkerSession implements DrivingCommandSink {
       this.updateState({
         currentGear: initialGear,
         staleSnapshot: false,
+        lastTick: -1,
         lastSnapshotAtMs: this.nowMs(),
       });
       this.client.reset();
@@ -257,13 +302,85 @@ export class DrivingWorkerSession implements DrivingCommandSink {
   }
 
   public shiftUp(): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    if (typeof this.client.gearUp === 'function') {
+      try {
+        this.client.gearUp();
+      } catch {
+        // Safe swallow when worker is torn down mid-frame
+      }
+      return;
+    }
     const next = Math.min(this.maxForwardGear, this.state.currentGear + 1);
     if (next !== this.state.currentGear) this.selectGear(next);
   }
 
   public shiftDown(): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    if (typeof this.client.gearDown === 'function') {
+      try {
+        this.client.gearDown();
+      } catch {
+        // Safe swallow when worker is torn down mid-frame
+      }
+      return;
+    }
     const next = Math.max(-1, this.state.currentGear - 1);
     if (next !== this.state.currentGear) this.selectGear(next);
+  }
+
+  public setIgnition(on: boolean): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    try {
+      this.client.setIgnition?.(on);
+    } catch {
+      // Safe swallow
+    }
+  }
+
+  public shutdownEngine(): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    try {
+      this.client.shutdownEngine?.();
+    } catch {
+      // Safe swallow
+    }
+  }
+
+  public setSurface(surfaceId: RoadSurfaceId): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    try {
+      this.client.setSurface?.(surfaceId);
+    } catch {
+      // Safe swallow
+    }
+  }
+
+  public setAbsEnabled(enabled: boolean): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    try {
+      this.client.setAbsEnabled?.(enabled);
+    } catch {
+      // Safe swallow
+    }
+  }
+
+  public setDifferentialType(differentialType: DifferentialType): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    try {
+      this.client.setDifferentialType?.(differentialType);
+    } catch {
+      // Safe swallow
+    }
+  }
+
+  public refuel(liters?: number): void {
+    if (this.disposed || !this.client || this.state.phase === 'error') return;
+    try {
+      this.client.refuel?.(liters);
+    } catch {
+      // Safe swallow
+    }
   }
 
   public setThrottle(value: number): void {

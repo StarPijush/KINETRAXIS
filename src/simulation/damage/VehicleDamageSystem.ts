@@ -10,7 +10,7 @@ import type { StructuralSolver } from '../structural/StructuralSolver';
 import type { StructuralSimulationMode } from '../structural/StructuralTypes';
 import { createKx01VehicleConfig } from '../vehicle/VehicleConfig';
 import { DamageManager } from './DamageManager';
-import { DamagePropagationEngine } from './DamagePropagation';
+import { DamagePropagationEngine, type DetachedWheelTransferState } from './DamagePropagation';
 import type {
   CornerDamageModifiers,
   DamageComponentSpec,
@@ -20,6 +20,7 @@ import type {
   DamageType,
   VehicleDamageModifiers,
 } from './DamageTypes';
+import type { VehicleThermalState } from '../thermal/VehicleThermalTypes';
 
 function nowMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -73,6 +74,7 @@ export function createHealthyVehicleDamageModifiers(): VehicleDamageModifiers {
       drivelineConnected: true,
       drivenAxleConnected: [true, true, true, true],
     },
+    detachedMassKg: 0,
   };
 }
 
@@ -95,6 +97,7 @@ export class VehicleDamageSystem {
   private lastStateUpdateTimeMs = 0;
   private lastTotalDamageTimeMs = 0;
   private readonly processedStructuralFractures = new Set<string>();
+  private readonly thermalEpisodeFlags = new Set<string>();
   private readonly scratchLocal = vec3();
 
   constructor(initialMode: StructuralSimulationMode = 'rigid_body') {
@@ -124,6 +127,7 @@ export class VehicleDamageSystem {
     impactLocationLocalM?: Vec3;
     failureReason?: string;
     sourceEventKey?: string;
+    skipTargetIds?: ReadonlySet<string>;
   }): number {
     const t0 = nowMs();
     const evt = this.manager.applyDamage({
@@ -146,6 +150,7 @@ export class VehicleDamageSystem {
         params.sourceEventKey ?? evt.eventId,
         params.tick,
         params.simTimeS,
+        params.skipTargetIds,
       );
       this.recomputeModifiers();
     }
@@ -167,6 +172,7 @@ export class VehicleDamageSystem {
     simTimeS: number,
     collisionWorld?: CollisionWorld,
     ignoreGroundPlaneId = 'ground_plane',
+    wheelStates?: readonly DetachedWheelTransferState[],
   ): number {
     const t0 = nowMs();
     if (event.normalImpulseNS <= 0) return 0;
@@ -183,26 +189,26 @@ export class VehicleDamageSystem {
     );
 
     const baseKey = `col_${otherId}_${tick}`;
-    let hitCount = 0;
+    const directTargets: Array<{ componentId: string; impulseNS: number }> = [];
 
     // Zone-based targeting using exact KX-01 ISO 8855 coordinates (+X fwd, +Y left, +Z up)
     if (localPt.x > 0.85) {
-      hitCount += this.applyScaledImpulse('chassis_front', event.normalImpulseNS, localPt, tick, simTimeS, baseKey);
+      directTargets.push({ componentId: 'chassis_front', impulseNS: event.normalImpulseNS });
       if (event.normalImpulseNS > 2500) {
-        hitCount += this.applyScaledImpulse('engine_cooling', event.normalImpulseNS * 0.65, localPt, tick, simTimeS, baseKey);
+        directTargets.push({ componentId: 'engine_cooling', impulseNS: event.normalImpulseNS * 0.65 });
       }
       if (event.normalImpulseNS > 4000) {
-        hitCount += this.applyScaledImpulse('engine_mount', event.normalImpulseNS * 0.55, localPt, tick, simTimeS, baseKey);
-        hitCount += this.applyScaledImpulse('steer_rack', event.normalImpulseNS * 0.45, localPt, tick, simTimeS, baseKey);
+        directTargets.push({ componentId: 'engine_mount', impulseNS: event.normalImpulseNS * 0.55 });
+        directTargets.push({ componentId: 'steer_rack', impulseNS: event.normalImpulseNS * 0.45 });
       }
     } else if (localPt.x < -0.85) {
-      hitCount += this.applyScaledImpulse('chassis_rear', event.normalImpulseNS, localPt, tick, simTimeS, baseKey);
+      directTargets.push({ componentId: 'chassis_rear', impulseNS: event.normalImpulseNS });
       if (event.normalImpulseNS > 3500) {
-        hitCount += this.applyScaledImpulse('differential', event.normalImpulseNS * 0.5, localPt, tick, simTimeS, baseKey);
+        directTargets.push({ componentId: 'differential', impulseNS: event.normalImpulseNS * 0.5 });
       }
     } else {
-      hitCount += this.applyScaledImpulse('chassis_side', event.normalImpulseNS, localPt, tick, simTimeS, baseKey);
-      hitCount += this.applyScaledImpulse('chassis_cabin', event.normalImpulseNS * 0.5, localPt, tick, simTimeS, baseKey);
+      directTargets.push({ componentId: 'chassis_side', impulseNS: event.normalImpulseNS });
+      directTargets.push({ componentId: 'chassis_cabin', impulseNS: event.normalImpulseNS * 0.5 });
     }
 
     // Check proximity to each corner wheel/suspension assembly (local X, Y)
@@ -214,17 +220,33 @@ export class VehicleDamageSystem {
       if (dist < 0.95) {
         const factor = Math.max(0.25, 1 - dist / 1.1);
         const cornerImp = event.normalImpulseNS * factor;
-        hitCount += this.applyScaledImpulse(`wheel_rim_${lower}`, cornerImp * 0.8, localPt, tick, simTimeS, baseKey);
-        hitCount += this.applyScaledImpulse(`tyre_${lower}`, cornerImp * 0.7, localPt, tick, simTimeS, baseKey);
-        hitCount += this.applyScaledImpulse(`susp_arm_${lower}`, cornerImp * 0.65, localPt, tick, simTimeS, baseKey);
-        hitCount += this.applyScaledImpulse(`susp_mount_${lower}`, cornerImp * 0.55, localPt, tick, simTimeS, baseKey);
+        directTargets.push({ componentId: `wheel_rim_${lower}`, impulseNS: cornerImp * 0.8 });
+        directTargets.push({ componentId: `tyre_${lower}`, impulseNS: cornerImp * 0.7 });
+        directTargets.push({ componentId: `susp_arm_${lower}`, impulseNS: cornerImp * 0.65 });
+        directTargets.push({ componentId: `susp_mount_${lower}`, impulseNS: cornerImp * 0.55 });
         if (i < 2) {
-          hitCount += this.applyScaledImpulse(`steer_linkage_${lower}`, cornerImp * 0.55, localPt, tick, simTimeS, baseKey);
+          directTargets.push({ componentId: `steer_linkage_${lower}`, impulseNS: cornerImp * 0.55 });
         }
       }
     }
 
-    this.propagation.processDetachments(this.manager, vehiclePose, tick, simTimeS, collisionWorld);
+    // Prevent load-path propagation from double-damaging any component directly hit in this same event
+    const directHitIds = new Set<string>(directTargets.map((t) => t.componentId));
+    let hitCount = 0;
+    for (let i = 0; i < directTargets.length; i += 1) {
+      const target = directTargets[i];
+      hitCount += this.applyScaledImpulse(
+        target.componentId,
+        target.impulseNS,
+        localPt,
+        tick,
+        simTimeS,
+        baseKey,
+        directHitIds,
+      );
+    }
+
+    this.propagation.processDetachments(this.manager, vehiclePose, tick, simTimeS, collisionWorld, wheelStates);
     this.recomputeModifiers();
     this.lastTotalDamageTimeMs += nowMs() - t0;
     return hitCount;
@@ -245,6 +267,7 @@ export class VehicleDamageSystem {
       angularVelocityWorldRadS: Vec3;
     },
     collisionWorld?: CollisionWorld,
+    wheelStates?: readonly DetachedWheelTransferState[],
   ): number {
     const t0 = nowMs();
     const diag = solver.getDiagnostics();
@@ -289,7 +312,7 @@ export class VehicleDamageSystem {
     }
 
     if (vehiclePose) {
-      this.propagation.processDetachments(this.manager, vehiclePose, tick, simTimeS, collisionWorld);
+      this.propagation.processDetachments(this.manager, vehiclePose, tick, simTimeS, collisionWorld, wheelStates);
     }
     if (events > 0) this.recomputeModifiers();
     this.lastTotalDamageTimeMs += nowMs() - t0;
@@ -396,6 +419,14 @@ export class VehicleDamageSystem {
       m.corners[3].axleConnected && pt.drivelineConnected,
     ];
 
+    // Track total detached component mass so chassis effective mass decreases cleanly on wheel release
+    let detachedMassKg = 0;
+    const detachedBodies = this.propagation.getDetachedBodies();
+    for (let i = 0; i < detachedBodies.length; i += 1) {
+      detachedMassKg += detachedBodies[i].massKg;
+    }
+    m.detachedMassKg = detachedMassKg;
+
     this.lastStateUpdateTimeMs += nowMs() - t0;
     return m;
   }
@@ -411,11 +442,178 @@ export class VehicleDamageSystem {
     this.manager.resetAll();
     this.propagation.resetAll(collisionWorld);
     this.processedStructuralFractures.clear();
+    this.thermalEpisodeFlags.clear();
     this.lastCollisionRef = null;
     this.lastStateUpdateTimeMs = 0;
     this.lastTotalDamageTimeMs = 0;
     if (structuralSolver) structuralSolver.reset();
     this.recomputeModifiers();
+  }
+
+  /**
+   * Synchronizes sustained thermal and lubrication exposure into Phase 5.4
+   * mechanical component damage events.
+   *
+   * Each failure mode is guarded by per-episode hysteresis flags so a single
+   * overheat/starvation episode records at most one damage event instead of
+   * spamming damage every 120 Hz tick. Flags clear on resetAll() or once the
+   * subsystem cools/recovers cleanly below its reset threshold.
+   */
+  public syncThermalFailures(
+    thermalState: VehicleThermalState,
+    tick: number,
+    simTimeS: number,
+  ): number {
+    const t0 = nowMs();
+    let events = 0;
+
+    // 1. Coolant boiling / severe cooling fault -> engine_cooling
+    if (thermalState.coolantBoiling) {
+      if (!this.thermalEpisodeFlags.has('coolant_boil')) {
+        this.thermalEpisodeFlags.add('coolant_boil');
+        events += this.applyComponentDamage({
+          componentId: 'engine_cooling',
+          damageType: 'thermal',
+          severity: 0.35,
+          tick,
+          simTimeS,
+          failureReason: 'coolant_boiling_overpressure',
+          sourceEventKey: `thermal_coolant_boil@${tick}`,
+        });
+      }
+    } else if (thermalState.coolantTempC < 100 && thermalState.engineOverheatAccumS <= 0.5) {
+      this.thermalEpisodeFlags.delete('coolant_boil');
+    }
+
+    // 2. Sustained engine overheating -> engine_block
+    if (thermalState.engineThermalSeized) {
+      if (!this.thermalEpisodeFlags.has('engine_seize')) {
+        this.thermalEpisodeFlags.add('engine_seize');
+        events += this.applyComponentDamage({
+          componentId: 'engine_block',
+          damageType: 'thermal',
+          severity: 1.0,
+          tick,
+          simTimeS,
+          failureReason: 'thermal_seizure_sustained_overheat',
+          sourceEventKey: `thermal_engine_seize@${tick}`,
+        });
+      }
+    } else if (thermalState.engineOverheatAccumS >= 8) {
+      if (!this.thermalEpisodeFlags.has('engine_overheat')) {
+        this.thermalEpisodeFlags.add('engine_overheat');
+        events += this.applyComponentDamage({
+          componentId: 'engine_block',
+          damageType: 'thermal',
+          severity: 0.45,
+          tick,
+          simTimeS,
+          failureReason: 'sustained_engine_overheat',
+          sourceEventKey: `thermal_engine_overheat@${tick}`,
+        });
+      }
+    } else if (thermalState.coolantTempC < 98 && thermalState.engineOverheatAccumS <= 0.5) {
+      this.thermalEpisodeFlags.delete('engine_overheat');
+    }
+
+    // 3. Sustained oil starvation / pump loss -> engine_lubrication
+    if (thermalState.oilStarveAccumS >= 5) {
+      if (!this.thermalEpisodeFlags.has('oil_starve')) {
+        this.thermalEpisodeFlags.add('oil_starve');
+        events += this.applyComponentDamage({
+          componentId: 'engine_lubrication',
+          damageType: 'lubrication',
+          severity: 0.55,
+          tick,
+          simTimeS,
+          failureReason: thermalState.oilPumpFailed
+            ? 'oil_pump_failure_starvation'
+            : 'low_oil_starvation',
+          sourceEventKey: `thermal_oil_starve@${tick}`,
+        });
+      }
+    } else if (!thermalState.oilStarved && thermalState.oilStarveAccumS <= 0.5) {
+      this.thermalEpisodeFlags.delete('oil_starve');
+    }
+
+    // 4. Sustained clutch overheating -> clutch
+    if (thermalState.clutchOverheatAccumS >= 4) {
+      if (!this.thermalEpisodeFlags.has('clutch_overheat')) {
+        this.thermalEpisodeFlags.add('clutch_overheat');
+        events += this.applyComponentDamage({
+          componentId: 'clutch',
+          damageType: 'thermal',
+          severity: 0.4,
+          tick,
+          simTimeS,
+          failureReason: 'clutch_sustained_thermal_glazing',
+          sourceEventKey: `thermal_clutch_overheat@${tick}`,
+        });
+      }
+    } else if (thermalState.clutchTempC < 200 && thermalState.clutchOverheatAccumS <= 0.5) {
+      this.thermalEpisodeFlags.delete('clutch_overheat');
+    }
+
+    // 5. Sustained gearbox overheating -> gearbox
+    if (thermalState.gearboxOverheatAccumS >= 8) {
+      if (!this.thermalEpisodeFlags.has('gearbox_overheat')) {
+        this.thermalEpisodeFlags.add('gearbox_overheat');
+        events += this.applyComponentDamage({
+          componentId: 'gearbox',
+          damageType: 'thermal',
+          severity: 0.35,
+          tick,
+          simTimeS,
+          failureReason: 'gearbox_oil_overheat',
+          sourceEventKey: `thermal_gearbox_overheat@${tick}`,
+        });
+      }
+    } else if (thermalState.gearboxTempC < 115 && thermalState.gearboxOverheatAccumS <= 0.5) {
+      this.thermalEpisodeFlags.delete('gearbox_overheat');
+    }
+
+    // 6. Sustained differential overheating -> differential
+    if (thermalState.diffOverheatAccumS >= 8) {
+      if (!this.thermalEpisodeFlags.has('diff_overheat')) {
+        this.thermalEpisodeFlags.add('diff_overheat');
+        events += this.applyComponentDamage({
+          componentId: 'differential',
+          damageType: 'thermal',
+          severity: 0.35,
+          tick,
+          simTimeS,
+          failureReason: 'differential_oil_overheat',
+          sourceEventKey: `thermal_diff_overheat@${tick}`,
+        });
+      }
+    } else if (thermalState.differentialTempC < 115 && thermalState.diffOverheatAccumS <= 0.5) {
+      this.thermalEpisodeFlags.delete('diff_overheat');
+    }
+
+    // 7. Sustained per-corner tyre overheating -> tyre_fl..rr
+    for (let i = 0; i < 4; i += 1) {
+      const lower = CORNER_LOWER[i];
+      const flag = `tyre_overheat_${lower}`;
+      if (thermalState.tyreOverheatAccumS[i] >= 6) {
+        if (!this.thermalEpisodeFlags.has(flag)) {
+          this.thermalEpisodeFlags.add(flag);
+          events += this.applyComponentDamage({
+            componentId: `tyre_${lower}`,
+            damageType: 'thermal',
+            severity: 0.35,
+            tick,
+            simTimeS,
+            failureReason: 'tyre_sustained_thermal_degradation',
+            sourceEventKey: `thermal_tyre_overheat_${lower}@${tick}`,
+          });
+        }
+      } else if (thermalState.tyreTreadTempC[i] < 105 && thermalState.tyreOverheatAccumS[i] <= 0.5) {
+        this.thermalEpisodeFlags.delete(flag);
+      }
+    }
+
+    this.lastTotalDamageTimeMs += nowMs() - t0;
+    return events;
   }
 
   public resetTimingCounters(): void {
@@ -464,6 +662,7 @@ export class VehicleDamageSystem {
     tick: number,
     simTimeS: number,
     sourceEventKey: string,
+    skipTargetIds?: ReadonlySet<string>,
   ): number {
     const comp = this.manager.getComponent(componentId);
     if (!comp) return 0;
@@ -478,6 +677,7 @@ export class VehicleDamageSystem {
       simTimeS,
       impactLocationLocalM: localPt,
       sourceEventKey,
+      skipTargetIds,
     });
   }
 }

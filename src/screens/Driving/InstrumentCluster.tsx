@@ -170,12 +170,37 @@ export function deriveInstrumentMetrics(params: {
     hasEngineWarning,
     hasTransmissionWarning,
     hasWarnings: warnings.length > 0,
-    // Explicit honest availability flags — never fabricate unmodeled telemetry
+    // Real Phase 6.0 + 6.2 authoritative telemetry values when present
+    telemetry: snapshot?.telemetry ?? null,
+    fuelLiters: snapshot?.telemetry?.fuelLiters ?? null,
+    fuelCapacityLiters: snapshot?.telemetry?.fuelCapacityLiters ?? null,
+    fuelLevelPct: snapshot?.telemetry?.fuelLevelPct ?? null,
+    estimatedRangeKm: snapshot?.telemetry?.estimatedRangeKm ?? null,
+    lowFuelWarning: snapshot?.telemetry?.lowFuelWarning ?? false,
+    fuelEmpty: snapshot?.telemetry?.fuelEmpty ?? false,
+    // Real Phase 6.3 thermal & lubrication warning flags
+    coolingStatus: snapshot?.telemetry?.coolingStatus ?? null,
+    coolantTempC: snapshot?.telemetry?.coolantTempC ?? null,
+    oilPressureKpa: snapshot?.telemetry?.oilPressureKpa ?? null,
+    oilStarved: snapshot?.telemetry?.oilStarved ?? false,
+    coolantBoiling: snapshot?.telemetry?.coolantBoiling ?? false,
+    isThermalCritical:
+      snapshot?.telemetry?.coolingStatus === 'BOILING' ||
+      snapshot?.telemetry?.coolingStatus === 'OVERHEATING' ||
+      Boolean(snapshot?.telemetry?.coolantBoiling),
+    isThermalFault:
+      snapshot?.telemetry?.coolingStatus === 'LOW_COOLANT' ||
+      snapshot?.telemetry?.coolingStatus === 'FAULT',
+    isOilWarning:
+      Boolean(snapshot?.telemetry?.oilStarved) ||
+      ((engineStatus === 'RUNNING' || engineStatus === 'IDLE' || engineStatus === 'REV_LIMITED' || engineStatus === 'OVER_REV') &&
+        typeof snapshot?.telemetry?.oilPressureKpa === 'number' &&
+        snapshot.telemetry.oilPressureKpa < 60),
     unsupportedTelemetry: {
-      coolantTemp: null as number | null,
-      oilTemp: null as number | null,
-      fuelLevelPct: null as number | null,
-      batteryVoltageV: null as number | null,
+      coolantTemp: snapshot?.telemetry ? snapshot.telemetry.coolantTempC : null,
+      oilTemp: snapshot?.telemetry ? snapshot.telemetry.oilTempC : null,
+      fuelLevelPct: snapshot?.telemetry?.fuelLevelPct ?? null,
+      batteryVoltageV: snapshot?.telemetry ? snapshot.telemetry.batteryVoltageV : null,
     },
   };
 }
@@ -583,8 +608,12 @@ export function InstrumentCluster({
             <span className="text-right text-[#e5e8ec]">{Math.max(0, m.powerKw).toFixed(0)} kW</span>
             <span className="text-[#69727e]">TRQ</span>
             <span className="text-right text-[#e5e8ec]">{m.torqueNm.toFixed(0)} N·m</span>
-            <span className="text-[#69727e]">FLOW</span>
-            <span className="text-right text-[#b5bcc6]">{m.fuelFlowGS.toFixed(1)} g/s</span>
+            <span className={m.fuelEmpty ? 'text-red-400 font-semibold' : m.lowFuelWarning ? 'text-amber-300 font-semibold' : 'text-[#69727e]'}>
+              FUEL
+            </span>
+            <span className={`text-right ${m.fuelEmpty ? 'text-red-400 font-semibold' : m.lowFuelWarning ? 'text-amber-300 font-semibold' : 'text-[#e5e8ec]'}`}>
+              {m.fuelLevelPct !== null ? `${Math.round(m.fuelLevelPct)}%` : '—'}
+            </span>
           </div>
         </div>
 
@@ -639,6 +668,48 @@ export function InstrumentCluster({
             <span className={m.handbrake > 0.05 ? 'text-amber-300 font-semibold' : 'text-[#2e3540]'}>
               PKB
             </span>
+            <span
+              className={
+                m.isThermalCritical
+                  ? 'text-red-400 font-semibold'
+                  : m.isThermalFault
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-[#2e3540]'
+              }
+              title={
+                m.coolantTempC !== null
+                  ? `Coolant ${m.coolantTempC.toFixed(0)}°C${m.coolingStatus ? ` · ${m.coolingStatus}` : ''}`
+                  : 'Coolant'
+              }
+            >
+              TMP
+            </span>
+            <span
+              className={m.isOilWarning ? 'text-red-400 font-semibold' : 'text-[#2e3540]'}
+              title={
+                m.oilPressureKpa !== null
+                  ? `Oil ${m.oilPressureKpa.toFixed(0)} kPa${m.oilStarved ? ' · STARVED' : ''}`
+                  : 'Oil pressure'
+              }
+            >
+              OIL
+            </span>
+            <span
+              className={
+                m.fuelEmpty
+                  ? 'text-red-400 font-semibold'
+                  : m.lowFuelWarning
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-[#2e3540]'
+              }
+              title={
+                m.fuelLiters !== null && m.fuelCapacityLiters !== null
+                  ? `Fuel ${m.fuelLiters.toFixed(1)} / ${m.fuelCapacityLiters.toFixed(0)} L`
+                  : 'Fuel'
+              }
+            >
+              FUEL
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 text-[#9ca4af] shrink-0">
@@ -668,8 +739,23 @@ export function InstrumentCluster({
           </div>
         </div>
 
-        {/* Portrait-only ODO row (redundant bottom GEAR label removed) */}
-        <div className="mt-0.5 flex landscape:hidden items-center justify-end text-[8px] font-mono tabular-nums text-[#8d96a2]">
+        {/* Portrait-only compact Fuel + ODO row */}
+        <div className="mt-0.5 flex landscape:hidden items-center justify-between gap-2 text-[8px] font-mono tabular-nums text-[#8d96a2]">
+          <span
+            className={`inline-flex items-center gap-1 ${
+              m.fuelEmpty
+                ? 'text-red-400 font-semibold'
+                : m.lowFuelWarning
+                  ? 'text-amber-300 font-semibold'
+                  : 'text-[#9ca4af]'
+            }`}
+          >
+            <span className="text-[#5d6673]">F</span>
+            <span>{m.fuelLevelPct !== null ? `${Math.round(m.fuelLevelPct)}%` : '—'}</span>
+            {m.fuelLiters !== null && (
+              <span className="text-[#5d6673]">({m.fuelLiters.toFixed(1)}L)</span>
+            )}
+          </span>
           <span>
             <span className="text-[#5d6673] mr-0.5">ODO</span>
             <span className="text-[#e8eaed]">{odoKm.toFixed(2)} km</span>

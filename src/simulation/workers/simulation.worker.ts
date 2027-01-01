@@ -209,6 +209,14 @@ workerScope.onmessage = (event: MessageEvent<unknown>) => {
       case 'SET_HANDBRAKE':
       case 'SET_STEERING':
       case 'SELECT_GEAR':
+      case 'GEAR_UP':
+      case 'GEAR_DOWN':
+      case 'SET_IGNITION':
+      case 'SHUTDOWN_ENGINE':
+      case 'SET_SURFACE':
+      case 'SET_ABS_ENABLED':
+      case 'SET_DIFFERENTIAL_TYPE':
+      case 'REFUEL':
       case 'SET_SIMULATION_SPEED':
       case 'START_ENGINE':
       case 'RESTART_ENGINE': {

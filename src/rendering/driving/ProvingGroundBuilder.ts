@@ -5,13 +5,21 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import { createKxpgTerrainField } from '../../simulation/contact/TerrainField';
 import { EndlessRoadSystem } from './EndlessRoadBuilder';
 import { DEFAULT_ENDLESS_ROAD_CONFIG } from './EndlessRoadPool';
+import {
+  buildTerrainZoneMeshes,
+  type BuiltTerrainZoneSet,
+  type TerrainRenderQuality,
+} from './TerrainMeshBuilder';
+import type { PBRMaterialLibrary } from '../environment/PBRMaterialLibrary';
 
 export interface ProvingGroundBuildResult {
   root: TransformNode;
   groundMesh: AbstractMesh;
   updateRoad: (vehicleWorldZ: number) => void;
+  setTerrainQuality: (quality: TerrainRenderQuality) => void;
   environmentAssets: {
     roadSource: 'procedural-standin' | 'external-glb';
     grassSource: 'procedural-instanced' | 'external-glb';
@@ -156,7 +164,11 @@ function isOnDrivingSurface(x: number, z: number, clearanceM = 2.0): boolean {
  * aligned to the flat Phase 3 physics ground plane — zero untested terrain
  * collision is introduced.
  */
-export function buildProvingGround(scene: Scene): ProvingGroundBuildResult {
+export function buildProvingGround(
+  scene: Scene,
+  initialQuality: TerrainRenderQuality = 'medium',
+  pbrLibrary?: PBRMaterialLibrary,
+): ProvingGroundBuildResult {
   const root = new TransformNode('kxpg01_root', scene);
   const disposables: Array<{ dispose: () => void }> = [];
 
@@ -573,7 +585,18 @@ export function buildProvingGround(scene: Scene): ProvingGroundBuildResult {
     }
   }
 
-  // 11. Bounded reusable endless procedural road segment pool (visual-only, y = 0 exact)
+  // 11. Unified TerrainField multi-surface & elevation zone meshes (single source of truth with physics)
+  const terrainField = createKxpgTerrainField(0);
+  let activeTerrainZones: BuiltTerrainZoneSet = buildTerrainZoneMeshes(
+    scene,
+    root,
+    terrainField,
+    initialQuality,
+    pbrLibrary,
+  );
+  let currentTerrainQuality: TerrainRenderQuality = initialQuality;
+
+  // 12. Bounded reusable endless procedural road segment pool (visual-only, y = 0 exact)
   const endlessRoad = new EndlessRoadSystem(scene, root, {
     asphaltMat,
     grassFieldMat,
@@ -590,6 +613,12 @@ export function buildProvingGround(scene: Scene): ProvingGroundBuildResult {
     updateRoad: (vehicleWorldZ: number) => {
       endlessRoad.update(vehicleWorldZ);
     },
+    setTerrainQuality: (quality: TerrainRenderQuality) => {
+      if (quality === currentTerrainQuality) return;
+      currentTerrainQuality = quality;
+      activeTerrainZones.dispose();
+      activeTerrainZones = buildTerrainZoneMeshes(scene, root, terrainField, quality, pbrLibrary);
+    },
     environmentAssets: {
       roadSource: 'procedural-standin',
       grassSource: 'procedural-instanced',
@@ -599,6 +628,7 @@ export function buildProvingGround(scene: Scene): ProvingGroundBuildResult {
       pendingExternalAssets: ['kxpg01.environment.road', 'kxpg01.environment.grass'],
     },
     dispose: () => {
+      activeTerrainZones.dispose();
       endlessRoad.dispose();
       root.dispose(false, true);
       for (const item of disposables) {

@@ -68,12 +68,12 @@ export class ContactSolver {
     out.contactPointWorldM.x = hit.hitX;
     out.contactPointWorldM.y = hit.hitY;
     out.contactPointWorldM.z = hit.hitZ;
-    out.contactNormalWorld.x = this.ground.normal.x;
-    out.contactNormalWorld.y = this.ground.normal.y;
-    out.contactNormalWorld.z = this.ground.normal.z;
+    out.contactNormalWorld.x = hit.normalX;
+    out.contactNormalWorld.y = hit.normalY;
+    out.contactNormalWorld.z = hit.normalZ;
     out.rawStrutLengthM = rawStrutLengthM;
     out.hardStopPenetrationM = Math.max(0, minStrutLengthM - rawStrutLengthM);
-    out.roadFrictionMu = this.ground.frictionCoefficient;
+    out.roadFrictionMu = hit.frictionMu ?? this.ground.frictionCoefficient;
 
     // Steered wheel forward direction: rotate chassis forward toward chassis left by +steerAngleRad
     const cosS = Math.cos(steerAngleRad);
@@ -82,23 +82,23 @@ export class ContactSolver {
     this.scratchForward.y = chassisForwardWorld.y * cosS + chassisLeftWorld.y * sinS;
     this.scratchForward.z = chassisForwardWorld.z * cosS + chassisLeftWorld.z * sinS;
 
-    // Project steered forward onto horizontal ground plane (n = +Z)
-    const fDotN = dotVec3(this.scratchForward, this.ground.normal);
-    out.forwardDirWorld.x = this.scratchForward.x - this.ground.normal.x * fDotN;
-    out.forwardDirWorld.y = this.scratchForward.y - this.ground.normal.y * fDotN;
-    out.forwardDirWorld.z = this.scratchForward.z - this.ground.normal.z * fDotN;
+    // Project steered forward onto local ground contact tangent plane
+    const fDotN = dotVec3(this.scratchForward, out.contactNormalWorld);
+    out.forwardDirWorld.x = this.scratchForward.x - out.contactNormalWorld.x * fDotN;
+    out.forwardDirWorld.y = this.scratchForward.y - out.contactNormalWorld.y * fDotN;
+    out.forwardDirWorld.z = this.scratchForward.z - out.contactNormalWorld.z * fDotN;
     normalizeVec3Into(out.forwardDirWorld, out.forwardDirWorld, { x: 1, y: 0, z: 0 });
 
     // Orthonormal wheel-left axis: n × f (since +Z × +X = +Y in ISO 8855)
     out.leftDirWorld.x =
-      this.ground.normal.y * out.forwardDirWorld.z -
-      this.ground.normal.z * out.forwardDirWorld.y;
+      out.contactNormalWorld.y * out.forwardDirWorld.z -
+      out.contactNormalWorld.z * out.forwardDirWorld.y;
     out.leftDirWorld.y =
-      this.ground.normal.z * out.forwardDirWorld.x -
-      this.ground.normal.x * out.forwardDirWorld.z;
+      out.contactNormalWorld.z * out.forwardDirWorld.x -
+      out.contactNormalWorld.x * out.forwardDirWorld.z;
     out.leftDirWorld.z =
-      this.ground.normal.x * out.forwardDirWorld.y -
-      this.ground.normal.y * out.forwardDirWorld.x;
+      out.contactNormalWorld.x * out.forwardDirWorld.y -
+      out.contactNormalWorld.y * out.forwardDirWorld.x;
     normalizeVec3Into(out.leftDirWorld, out.leftDirWorld, { x: 0, y: 1, z: 0 });
   }
 

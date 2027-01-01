@@ -5,6 +5,7 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { SpotLight } from '@babylonjs/core/Lights/spotLight';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import type { VehicleConfig } from '../../simulation/vehicle/VehicleTypes';
 import {
@@ -17,10 +18,20 @@ import {
 } from './CoordinateMapping';
 import type { InterpolatedVehiclePose } from './SnapshotInterpolator';
 
+export interface VehicleLightingState {
+  headlightsOn: boolean;
+  highBeamsOn: boolean;
+  leftIndicatorOn: boolean;
+  rightIndicatorOn: boolean;
+  hazardsOn: boolean;
+  qualityAllowSpotLight: boolean;
+}
+
 interface WheelNodeRig {
   root: TransformNode;
   steerPivot: TransformNode;
   spinNode: TransformNode;
+  rotorMat: PBRMaterial;
   meshes: AbstractMesh[];
 }
 
@@ -49,7 +60,24 @@ export class DrivingVehicleAdapter {
   private readonly babylonQuat = new Quaternion();
   private readonly babylonPos = new Vector3();
 
+  private headlightMat!: StandardMaterial;
+  private drlMat!: StandardMaterial;
   private brakeLightMat: StandardMaterial;
+  private reverseLightMat!: StandardMaterial;
+  private indicatorLeftMat!: StandardMaterial;
+  private indicatorRightMat!: StandardMaterial;
+  private headlightSpot: SpotLight;
+  private beamCones: AbstractMesh[] = [];
+  private beamConeMat: StandardMaterial;
+  private lightingState: VehicleLightingState = {
+    headlightsOn: false,
+    highBeamsOn: false,
+    leftIndicatorOn: false,
+    rightIndicatorOn: false,
+    hazardsOn: false,
+    qualityAllowSpotLight: true,
+  };
+  private blinkTimeS = 0;
 
   constructor(scene: Scene, vehicleConfig: VehicleConfig, paintHex = '#c9432a') {
     this.chassisRoot = new TransformNode('kx01_chassis_root', scene);
@@ -131,20 +159,58 @@ export class DrivingVehicleAdapter {
     caliperMat.roughness = 0.3;
     this.disposables.push(caliperMat);
 
-    const headlightMat = new StandardMaterial('kx01_headlight_mat', scene);
-    headlightMat.diffuseColor = new Color3(0.96, 0.97, 1.0);
-    headlightMat.emissiveColor = new Color3(0.9, 0.93, 1.0);
-    this.disposables.push(headlightMat);
+    this.headlightMat = new StandardMaterial('kx01_headlight_mat', scene);
+    this.headlightMat.diffuseColor = new Color3(0.96, 0.97, 1.0);
+    this.headlightMat.emissiveColor = new Color3(0.45, 0.48, 0.54);
+    this.disposables.push(this.headlightMat);
 
-    const drlMat = new StandardMaterial('kx01_drl_mat', scene);
-    drlMat.diffuseColor = new Color3(1.0, 0.98, 0.95);
-    drlMat.emissiveColor = new Color3(0.95, 0.95, 0.98);
-    this.disposables.push(drlMat);
+    this.drlMat = new StandardMaterial('kx01_drl_mat', scene);
+    this.drlMat.diffuseColor = new Color3(1.0, 0.98, 0.95);
+    this.drlMat.emissiveColor = new Color3(0.85, 0.87, 0.92);
+    this.disposables.push(this.drlMat);
 
     this.brakeLightMat = new StandardMaterial('kx01_taillight_mat', scene);
     this.brakeLightMat.diffuseColor = new Color3(0.68, 0.08, 0.06);
     this.brakeLightMat.emissiveColor = new Color3(0.45, 0.03, 0.02);
     this.disposables.push(this.brakeLightMat);
+
+    this.reverseLightMat = new StandardMaterial('kx01_reverse_light_mat', scene);
+    this.reverseLightMat.diffuseColor = new Color3(0.85, 0.87, 0.9);
+    this.reverseLightMat.emissiveColor = new Color3(0.05, 0.05, 0.06);
+    this.disposables.push(this.reverseLightMat);
+
+    this.indicatorLeftMat = new StandardMaterial('kx01_indicator_l_mat', scene);
+    this.indicatorLeftMat.diffuseColor = new Color3(0.95, 0.62, 0.1);
+    this.indicatorLeftMat.emissiveColor = new Color3(0.08, 0.04, 0.0);
+    this.disposables.push(this.indicatorLeftMat);
+
+    this.indicatorRightMat = new StandardMaterial('kx01_indicator_r_mat', scene);
+    this.indicatorRightMat.diffuseColor = new Color3(0.95, 0.62, 0.1);
+    this.indicatorRightMat.emissiveColor = new Color3(0.08, 0.04, 0.0);
+    this.disposables.push(this.indicatorRightMat);
+
+    this.beamConeMat = new StandardMaterial('kx01_headlight_beam_mat', scene);
+    this.beamConeMat.diffuseColor = Color3.Black();
+    this.beamConeMat.emissiveColor = new Color3(0.95, 0.96, 1.0);
+    this.beamConeMat.alpha = 0.0;
+    this.beamConeMat.disableLighting = true;
+    this.beamConeMat.backFaceCulling = false;
+    this.disposables.push(this.beamConeMat);
+
+    // Dynamic headlight SpotLight mounted to vehicle nose (+Z forward in Babylon)
+    this.headlightSpot = new SpotLight(
+      'kx01_headlight_spot',
+      new Vector3(0, 0.35, 2.05),
+      new Vector3(0, -0.14, 1.0),
+      Math.PI / 3.4,
+      2.2,
+      scene,
+    );
+    this.headlightSpot.diffuse = new Color3(0.98, 0.96, 0.92);
+    this.headlightSpot.intensity = 0;
+    this.headlightSpot.range = 65;
+    this.headlightSpot.parent = this.visualBodyOffset;
+    this.disposables.push(this.headlightSpot);
 
     const length = vehicleConfig.chassis.lengthM; // 4.18 m
     const width = vehicleConfig.chassis.widthM; // 1.88 m
@@ -221,8 +287,21 @@ export class DrivingVehicleAdapter {
       const sTag = side < 0 ? 'l' : 'r';
       addBox(`kx01_intake_${sTag}`, 0.22, 0.13, 0.08, side * (width * 0.34), -0.02, length * 0.468, grilleMat);
       addBox(`kx01_hl_house_${sTag}`, 0.36, 0.09, 0.16, side * (width * 0.31), 0.2, length * 0.445, trimMat, 0.18, side * 0.16, 0);
-      addBox(`kx01_hl_lens_${sTag}`, 0.28, 0.048, 0.06, side * (width * 0.31), 0.21, length * 0.472, headlightMat, 0.18, side * 0.16, 0);
-      addBox(`kx01_drl_${sTag}`, 0.31, 0.018, 0.05, side * (width * 0.31), 0.175, length * 0.478, drlMat, 0.18, side * 0.16, 0);
+      addBox(`kx01_hl_lens_${sTag}`, 0.28, 0.048, 0.06, side * (width * 0.31), 0.21, length * 0.472, this.headlightMat, 0.18, side * 0.16, 0);
+      addBox(`kx01_drl_${sTag}`, 0.31, 0.018, 0.05, side * (width * 0.31), 0.175, length * 0.478, this.drlMat, 0.18, side * 0.16, 0);
+      // Soft translucent volumetric headlight beam cone (visible at night / fog on medium+)
+      const beam = MeshBuilder.CreateCylinder(
+        `kx01_beam_cone_${sTag}`,
+        { diameterTop: 0.22, diameterBottom: 2.8, height: 14, tessellation: 10 },
+        scene,
+      );
+      beam.rotation.x = Math.PI / 2 + 0.08;
+      beam.position.set(side * (width * 0.31), 0.1, length * 0.48 + 6.9);
+      beam.material = this.beamConeMat;
+      beam.isPickable = false;
+      beam.setEnabled(false);
+      beam.parent = this.visualBodyOffset;
+      this.beamCones.push(beam);
     }
 
     // ---- Fastback Cabin Greenhouse, Windshield & Pillars ----
@@ -246,9 +325,13 @@ export class DrivingVehicleAdapter {
     addBox('kx01_wing_lip', width * 0.84, 0.028, 0.14, 0, 0.495, -length * 0.475, trimMat, -0.24, 0, 0);
     addBox('kx01_bumper_r', width * 0.92, 0.3, 0.26, 0, 0.06, -length * 0.445, paintMat, 0, 0, 0, true);
 
-    // Full-width recessed taillight blade
+    // Full-width recessed taillight blade + reverse & left/right indicator lamps
     addBox('kx01_tl_recess', width * 0.84, 0.095, 0.07, 0, 0.29, -length * 0.47, grilleMat);
     addBox('kx01_taillight_bar', width * 0.8, 0.048, 0.055, 0, 0.29, -length * 0.478, this.brakeLightMat);
+    addBox('kx01_rev_lamp_l', 0.18, 0.028, 0.055, -0.34, 0.255, -length * 0.478, this.reverseLightMat);
+    addBox('kx01_rev_lamp_r', 0.18, 0.028, 0.055, 0.34, 0.255, -length * 0.478, this.reverseLightMat);
+    addBox('kx01_ind_l', 0.14, 0.028, 0.055, -0.7, 0.255, -length * 0.478, this.indicatorLeftMat);
+    addBox('kx01_ind_r', 0.14, 0.028, 0.055, 0.7, 0.255, -length * 0.478, this.indicatorRightMat);
 
     // Diffuser + vertical aero strakes
     addBox('kx01_diffuser', width * 0.88, 0.16, 0.26, 0, -0.08, -length * 0.448, trimMat);
@@ -353,7 +436,9 @@ export class DrivingVehicleAdapter {
       hubCap.parent = spinNode;
       meshes.push(hubCap);
 
-      // Inner brake rotor & non-spinning painted caliper on steerPivot
+      // Inner brake rotor (cloned per corner for independent thermal incandescence glow)
+      const cornerRotorMat = rotorMat.clone(`kx01_rotor_mat_${wc.corner}`);
+      this.disposables.push(cornerRotorMat);
       const rotor = MeshBuilder.CreateCylinder(
         `kx01_rotor_${wc.corner}`,
         { diameter: diameter * 0.54, height: 0.034, tessellation: 20 },
@@ -361,7 +446,7 @@ export class DrivingVehicleAdapter {
       );
       rotor.rotation.z = Math.PI / 2;
       rotor.position.x = -spokeSideSign * (wc.widthM * 0.08);
-      rotor.material = rotorMat;
+      rotor.material = cornerRotorMat;
       rotor.parent = spinNode;
       meshes.push(rotor);
 
@@ -379,8 +464,40 @@ export class DrivingVehicleAdapter {
       caliper.parent = steerPivot;
       meshes.push(caliper);
 
-      this.wheelRigs.push({ root: wheelRoot, steerPivot, spinNode, meshes });
+      this.wheelRigs.push({ root: wheelRoot, steerPivot, spinNode, rotorMat: cornerRotorMat, meshes });
     }
+  }
+
+  public setLightingState(next: Partial<VehicleLightingState>): void {
+    this.lightingState = { ...this.lightingState, ...next };
+    const ls = this.lightingState;
+    const beamOn = ls.headlightsOn || ls.highBeamsOn;
+
+    this.headlightMat.emissiveColor.set(
+      ls.highBeamsOn ? 1.4 : beamOn ? 1.0 : 0.35,
+      ls.highBeamsOn ? 1.42 : beamOn ? 1.0 : 0.38,
+      ls.highBeamsOn ? 1.5 : beamOn ? 1.05 : 0.44,
+    );
+    this.headlightSpot.intensity =
+      ls.qualityAllowSpotLight && beamOn ? (ls.highBeamsOn ? 4.8 : 2.6) : 0;
+    this.headlightSpot.range = ls.highBeamsOn ? 110 : 65;
+    this.headlightSpot.angle = ls.highBeamsOn ? Math.PI / 2.8 : Math.PI / 3.4;
+
+    const showCone = ls.qualityAllowSpotLight && beamOn;
+    this.beamConeMat.alpha = showCone ? (ls.highBeamsOn ? 0.11 : 0.065) : 0;
+    for (const c of this.beamCones) c.setEnabled(showCone);
+  }
+
+  /** One-way thermal incandescence glow mapped from ThermalVfxAdapter (zero physics feedback). */
+  public setThermalGlow(discGlow: readonly [number, number, number, number]): void {
+    for (let i = 0; i < 4; i += 1) {
+      const g = Math.max(0, Math.min(1, discGlow[i] ?? 0));
+      this.wheelRigs[i].rotorMat.emissiveColor.set(g * 1.4, g * g * 0.42, g * g * 0.05);
+    }
+  }
+
+  public getWheelWorldPosition(index: 0 | 1 | 2 | 3): Vector3 {
+    return this.wheelRigs[index].root.position;
   }
 
   public getShadowCasters(): readonly AbstractMesh[] {
@@ -401,11 +518,26 @@ export class DrivingVehicleAdapter {
     this.chassisRoot.rotationQuaternion!.copyFrom(this.babylonQuat);
 
     const braking = pose.brake > 0.05 || pose.handbrake > 0.05;
+    const tailBase = this.lightingState.headlightsOn ? 0.58 : 0.28;
     this.brakeLightMat.emissiveColor.set(
-      braking ? 1.0 : 0.45,
-      braking ? 0.1 : 0.03,
-      braking ? 0.06 : 0.02,
+      braking ? 1.25 : tailBase,
+      braking ? 0.08 : 0.02,
+      braking ? 0.05 : 0.015,
     );
+
+    const reversing = pose.selectedGear < 0;
+    this.reverseLightMat.emissiveColor.set(
+      reversing ? 1.15 : 0.04,
+      reversing ? 1.15 : 0.04,
+      reversing ? 1.2 : 0.05,
+    );
+
+    this.blinkTimeS = (this.blinkTimeS + 1 / 60) % 1.0;
+    const blinkOn = this.blinkTimeS < 0.5;
+    const leftOn = blinkOn && (this.lightingState.leftIndicatorOn || this.lightingState.hazardsOn);
+    const rightOn = blinkOn && (this.lightingState.rightIndicatorOn || this.lightingState.hazardsOn);
+    this.indicatorLeftMat.emissiveColor.set(leftOn ? 1.2 : 0.06, leftOn ? 0.65 : 0.03, leftOn ? 0.05 : 0);
+    this.indicatorRightMat.emissiveColor.set(rightOn ? 1.2 : 0.06, rightOn ? 0.65 : 0.03, rightOn ? 0.05 : 0);
 
     for (let i = 0; i < 4; i += 1) {
       const w = pose.wheels[i];

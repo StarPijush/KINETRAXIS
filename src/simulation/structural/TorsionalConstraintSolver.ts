@@ -22,7 +22,7 @@ export interface TorsionPassState {
   singularityGuards: number;
 }
 
-function measureTwistRad(
+export function measureTwistRad(
   arr: Float64Array,
   idxFL: number,
   idxFR: number,

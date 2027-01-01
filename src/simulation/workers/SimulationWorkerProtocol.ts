@@ -1,9 +1,15 @@
 import type { DrivetrainRuntimeProfile } from '../../engineering/drivetrain/DrivetrainTypes';
 import type { EngineRuntimeProfile } from '../../engineering/engine/compiler/EngineRuntimeProfile';
 import type { SimulationConfig, TransportMode } from '../core/SimulationConfig';
-import type { GearIndex, SimulationErrorPayload, SimulationStatus } from '../core/SimulationTypes';
+import type {
+  DifferentialType,
+  GearIndex,
+  SimulationErrorPayload,
+  SimulationStatus,
+} from '../core/SimulationTypes';
 import type { SimulationDiagnosticsReport } from '../diagnostics/SimulationDiagnostics';
 import type { SimulationSnapshot } from '../snapshots/SimulationSnapshot';
+import { isValidRoadSurfaceId, type RoadSurfaceId } from '../surfaces/RoadSurfaceTypes';
 import type { VehicleConfig } from '../vehicle/VehicleTypes';
 
 export const WORKER_PROTOCOL_ID = 'KINETRAXIS_SIM_WORKER' as const;
@@ -35,6 +41,19 @@ export type MainToWorkerMessage = ProtocolHeader &
     | { type: 'SET_HANDBRAKE'; sequence: number; value: number; targetTick?: number }
     | { type: 'SET_STEERING'; sequence: number; value: number; targetTick?: number }
     | { type: 'SELECT_GEAR'; sequence: number; gear: GearIndex; targetTick?: number }
+    | { type: 'GEAR_UP'; sequence: number; targetTick?: number }
+    | { type: 'GEAR_DOWN'; sequence: number; targetTick?: number }
+    | { type: 'SET_IGNITION'; sequence: number; on: boolean; targetTick?: number }
+    | { type: 'SHUTDOWN_ENGINE'; sequence: number; targetTick?: number }
+    | { type: 'SET_SURFACE'; sequence: number; surfaceId: RoadSurfaceId; targetTick?: number }
+    | { type: 'SET_ABS_ENABLED'; sequence: number; enabled: boolean; targetTick?: number }
+    | {
+        type: 'SET_DIFFERENTIAL_TYPE';
+        sequence: number;
+        differentialType: DifferentialType;
+        targetTick?: number;
+      }
+    | { type: 'REFUEL'; sequence: number; liters?: number; targetTick?: number }
     | { type: 'SET_SIMULATION_SPEED'; sequence: number; speed: number; targetTick?: number }
     | { type: 'START_ENGINE'; sequence: number; targetTick?: number }
     | { type: 'RESTART_ENGINE'; sequence: number; targetTick?: number }
@@ -224,6 +243,9 @@ export function validateMainToWorkerMessage(raw: unknown): ProtocolValidationRes
       return { valid: true, message: msg as unknown as MainToWorkerMessage };
     }
 
+    case 'GEAR_UP':
+    case 'GEAR_DOWN':
+    case 'SHUTDOWN_ENGINE':
     case 'START_ENGINE':
     case 'RESTART_ENGINE': {
       if (typeof msg.sequence !== 'number' || !Number.isInteger(msg.sequence) || msg.sequence < 0) {
@@ -232,6 +254,130 @@ export function validateMainToWorkerMessage(raw: unknown): ProtocolValidationRes
           error: {
             code: 'INVALID_SEQUENCE',
             message: `${type} requires a non-negative integer sequence.`,
+            recoverable: true,
+          },
+        };
+      }
+      return { valid: true, message: msg as unknown as MainToWorkerMessage };
+    }
+
+    case 'SET_IGNITION': {
+      if (typeof msg.sequence !== 'number' || !Number.isInteger(msg.sequence) || msg.sequence < 0) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_SEQUENCE',
+            message: 'SET_IGNITION requires a non-negative integer sequence.',
+            recoverable: true,
+          },
+        };
+      }
+      if (typeof msg.on !== 'boolean') {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_VALUE',
+            message: 'SET_IGNITION requires a boolean "on" field.',
+            recoverable: true,
+          },
+        };
+      }
+      return { valid: true, message: msg as unknown as MainToWorkerMessage };
+    }
+
+    case 'SET_SURFACE': {
+      if (typeof msg.sequence !== 'number' || !Number.isInteger(msg.sequence) || msg.sequence < 0) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_SEQUENCE',
+            message: 'SET_SURFACE requires a non-negative integer sequence.',
+            recoverable: true,
+          },
+        };
+      }
+      if (!isValidRoadSurfaceId(msg.surfaceId)) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_VALUE',
+            message: `SET_SURFACE surfaceId "${String(msg.surfaceId)}" is invalid.`,
+            recoverable: true,
+          },
+        };
+      }
+      return { valid: true, message: msg as unknown as MainToWorkerMessage };
+    }
+
+    case 'SET_ABS_ENABLED': {
+      if (typeof msg.sequence !== 'number' || !Number.isInteger(msg.sequence) || msg.sequence < 0) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_SEQUENCE',
+            message: 'SET_ABS_ENABLED requires a non-negative integer sequence.',
+            recoverable: true,
+          },
+        };
+      }
+      if (typeof msg.enabled !== 'boolean') {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_VALUE',
+            message: 'SET_ABS_ENABLED requires a boolean "enabled" field.',
+            recoverable: true,
+          },
+        };
+      }
+      return { valid: true, message: msg as unknown as MainToWorkerMessage };
+    }
+
+    case 'SET_DIFFERENTIAL_TYPE': {
+      if (typeof msg.sequence !== 'number' || !Number.isInteger(msg.sequence) || msg.sequence < 0) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_SEQUENCE',
+            message: 'SET_DIFFERENTIAL_TYPE requires a non-negative integer sequence.',
+            recoverable: true,
+          },
+        };
+      }
+      if (
+        msg.differentialType !== 'open' &&
+        msg.differentialType !== 'lsd' &&
+        msg.differentialType !== 'locked'
+      ) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_VALUE',
+            message: `SET_DIFFERENTIAL_TYPE must be 'open', 'lsd', or 'locked'.`,
+            recoverable: true,
+          },
+        };
+      }
+      return { valid: true, message: msg as unknown as MainToWorkerMessage };
+    }
+
+    case 'REFUEL': {
+      if (typeof msg.sequence !== 'number' || !Number.isInteger(msg.sequence) || msg.sequence < 0) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_SEQUENCE',
+            message: 'REFUEL requires a non-negative integer sequence.',
+            recoverable: true,
+          },
+        };
+      }
+      if (msg.liters !== undefined && (typeof msg.liters !== 'number' || !Number.isFinite(msg.liters) || msg.liters < 0)) {
+        return {
+          valid: false,
+          error: {
+            code: 'INVALID_VALUE',
+            message: 'REFUEL liters must be a non-negative finite number when provided.',
             recoverable: true,
           },
         };

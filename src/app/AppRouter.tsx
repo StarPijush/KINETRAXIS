@@ -750,6 +750,22 @@ export function AppRouter() {
           audioSettings={settings.audio}
           dashboardSettings={settings.dashboard}
           speedUnit={settings.gameplay.speedUnit}
+          graphicsSettings={settings.graphics}
+          onUpdateGraphicsQuality={(tier) => {
+            updateSettings((prev) => ({
+              ...prev,
+              graphics: {
+                ...prev.graphics,
+                overallQuality: tier,
+                shadowQuality: tier,
+                textureQuality: tier,
+                reflectionQuality: tier,
+                ambientOcclusion: tier === 'high' || tier === 'ultra',
+                resolutionScale:
+                  tier === 'low' ? 0.75 : tier === 'medium' ? 0.9 : tier === 'high' ? 1.0 : 1.15,
+              },
+            }));
+          }}
           onUpdateDrivingControls={handleUpdateDrivingControls}
           onUpdateAudioSettings={handleUpdateAudioSettings}
           onUpdateDashboardSettings={handleUpdateDashboardSettings}

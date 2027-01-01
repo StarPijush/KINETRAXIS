@@ -1,9 +1,15 @@
 import type { DrivetrainRuntimeProfile } from '../../engineering/drivetrain/DrivetrainTypes';
 import type { EngineRuntimeProfile } from '../../engineering/engine/compiler/EngineRuntimeProfile';
 import type { SimulationConfig, TransportMode } from '../core/SimulationConfig';
-import type { GearIndex, SimulationErrorPayload, SimulationStatus } from '../core/SimulationTypes';
+import type {
+  DifferentialType,
+  GearIndex,
+  SimulationErrorPayload,
+  SimulationStatus,
+} from '../core/SimulationTypes';
 import type { SimulationDiagnosticsReport } from '../diagnostics/SimulationDiagnostics';
 import type { SimulationSnapshot } from '../snapshots/SimulationSnapshot';
+import type { RoadSurfaceId } from '../surfaces/RoadSurfaceTypes';
 import type { VehicleConfig } from '../vehicle/VehicleTypes';
 import {
   SharedMemoryTransport,
@@ -218,6 +224,83 @@ export class SimulationWorkerClient {
       ...createWorkerHeader(),
       type: 'RESTART_ENGINE',
       sequence: this.nextSequence++,
+      targetTick,
+    });
+  }
+
+  public gearUp(targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'GEAR_UP',
+      sequence: this.nextSequence++,
+      targetTick,
+    });
+  }
+
+  public gearDown(targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'GEAR_DOWN',
+      sequence: this.nextSequence++,
+      targetTick,
+    });
+  }
+
+  public setIgnition(on: boolean, targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'SET_IGNITION',
+      sequence: this.nextSequence++,
+      on,
+      targetTick,
+    });
+  }
+
+  public shutdownEngine(targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'SHUTDOWN_ENGINE',
+      sequence: this.nextSequence++,
+      targetTick,
+    });
+  }
+
+  public setSurface(surfaceId: RoadSurfaceId, targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'SET_SURFACE',
+      sequence: this.nextSequence++,
+      surfaceId,
+      targetTick,
+    });
+  }
+
+  public setAbsEnabled(enabled: boolean, targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'SET_ABS_ENABLED',
+      sequence: this.nextSequence++,
+      enabled,
+      targetTick,
+    });
+  }
+
+  public setDifferentialType(differentialType: DifferentialType, targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'SET_DIFFERENTIAL_TYPE',
+      sequence: this.nextSequence++,
+      differentialType,
+      targetTick,
+    });
+  }
+
+  public refuel(liters?: number, targetTick?: number): void {
+    this.post({
+      ...createWorkerHeader(),
+      type: 'REFUEL',
+      sequence: this.nextSequence++,
+      liters,
       targetTick,
     });
   }

@@ -2,22 +2,49 @@ import type { SimulationConfig } from '../core/SimulationConfig';
 import { clampFinite, sanitizeFinite, type ClutchRuntimeState } from '../core/SimulationTypes';
 
 /**
- * Simplified viscous + torque-capped clutch coupling approximation.
+ * Continuous bite-point viscous + torque-capped clutch coupling with
+ * thermal fade, disc wear, and real slip-power dissipation output.
  *
- * IMPORTANT: Explicitly does NOT model friction-disc thermal heating, wear,
- * glaze, or pressure-plate transient hydraulics.
+ * Engagement curve (pedal 0 = up/engaged, 1 = down/disengaged):
+ *   - pedal >= biteStartPedal -> 0 (fully disengaged)
+ *   - pedal <= biteEndPedal   -> 1 (fully engaged)
+ *   - inside [biteEnd, biteStart] -> smooth cubic Hermite ramp (3t^2 - 2t^3)
  */
 export class ClutchRuntime {
   private readonly maxCapacityTorqueNm: number;
   private readonly dampingNmSPerRad: number;
+  private readonly biteStartPedal: number;
+  private readonly biteEndPedal: number;
 
   constructor(peakEngineTorqueNm: number, config: SimulationConfig) {
     this.maxCapacityTorqueNm = Math.max(100, peakEngineTorqueNm * config.clutchCapacitySafetyFactor);
     this.dampingNmSPerRad = config.clutchCouplingDampingNmSPerRad;
+    this.biteStartPedal = clampFinite(config.clutchBiteStartPedal ?? 0.94, 0.4, 1.0, 0.94);
+    this.biteEndPedal = clampFinite(config.clutchBiteEndPedal ?? 0.06, 0.0, this.biteStartPedal - 0.1, 0.06);
   }
 
   public get capacityTorqueNm(): number {
     return this.maxCapacityTorqueNm;
+  }
+
+  public get bitePointPedal(): number {
+    return 0.5 * (this.biteStartPedal + this.biteEndPedal);
+  }
+
+  /** Evaluates continuous friction-zone engagement in [0, 1] from pedal input [0, 1]. */
+  public computeEngagementFromPedal(pedalInput: number): number {
+    const p = clampFinite(pedalInput, 0, 1, 0);
+    if (p >= this.biteStartPedal) return 0;
+    if (p <= this.biteEndPedal) return 1;
+    const t = (this.biteStartPedal - p) / Math.max(1e-4, this.biteStartPedal - this.biteEndPedal);
+    return clampFinite(t * t * (3 - 2 * t), 0, 1, 0);
+  }
+
+  private getEffectiveMaxCapacity(state: ClutchRuntimeState): number {
+    const thermal = clampFinite(state.thermalCapacityFactor ?? 1, 0.05, 1, 1);
+    const wear = clampFinite(state.wearCapacityFactor ?? 1, 0.05, 1, 1);
+    const dmg = clampFinite(state.damageCapacityFactor ?? 1, 0, 1, 1);
+    return state.failed ? 0 : this.maxCapacityTorqueNm * thermal * wear * dmg;
   }
 
   /**
@@ -40,22 +67,24 @@ export class ClutchRuntime {
     dtS: number,
   ): number {
     const clampedPedal = clampFinite(pedalInput, 0, 1, 0);
-    // Smooth engagement profile
-    const engagement = clampFinite(1 - clampedPedal, 0, 1, 0);
+    const engagement = this.computeEngagementFromPedal(clampedPedal);
+    const effCapacity = this.getEffectiveMaxCapacity(state);
 
     state.pedalInput = clampedPedal;
     state.engagement = engagement;
-    state.maxCapacityTorqueNm = this.maxCapacityTorqueNm;
+    state.bitePointPedal = this.bitePointPedal;
+    state.maxCapacityTorqueNm = effCapacity;
 
-    if (!gearConnected || engagement <= 1e-4) {
+    if (!gearConnected || engagement <= 1e-4 || effCapacity <= 1e-4) {
       state.slipping = false;
       state.slipRadS = 0;
       state.transmittedTorqueNm = 0;
+      state.slipPowerW = 0;
       return 0;
     }
 
     const slipRadS = sanitizeFinite(engineOmegaRadS - gearboxInputOmegaRadS, 0);
-    const maxTorque = this.maxCapacityTorqueNm * engagement;
+    const maxTorque = effCapacity * engagement;
 
     // Stability bound: limit torque so Δω cannot invert sign inside a single fixed timestep dt
     const stabilityTorqueCap =
@@ -70,6 +99,7 @@ export class ClutchRuntime {
     state.slipRadS = slipRadS;
     state.slipping = Math.abs(slipRadS) > 2.5 && engagement > 0.05;
     state.transmittedTorqueNm = sanitizeFinite(transmittedTorqueNm, 0);
+    state.slipPowerW = Math.abs(state.transmittedTorqueNm * slipRadS);
     return state.transmittedTorqueNm;
   }
 
@@ -107,22 +137,25 @@ export class ClutchRuntime {
     },
   ): number {
     const clampedPedal = clampFinite(params.pedalInput, 0, 1, 0);
-    const engagement = clampFinite(1 - clampedPedal, 0, 1, 0);
+    const engagement = this.computeEngagementFromPedal(clampedPedal);
+    const effCapacity = this.getEffectiveMaxCapacity(state);
 
     state.pedalInput = clampedPedal;
     state.engagement = engagement;
-    state.maxCapacityTorqueNm = this.maxCapacityTorqueNm;
+    state.bitePointPedal = this.bitePointPedal;
+    state.maxCapacityTorqueNm = effCapacity;
 
-    if (!params.gearConnected || engagement <= 1e-4 || params.signedTotalRatio === 0) {
+    if (!params.gearConnected || engagement <= 1e-4 || effCapacity <= 1e-4 || params.signedTotalRatio === 0) {
       state.slipping = false;
       state.slipRadS = 0;
       state.transmittedTorqueNm = 0;
+      state.slipPowerW = 0;
       return 0;
     }
 
     const dtS = Math.max(0, sanitizeFinite(params.dtS, 0));
     const cEff = this.dampingNmSPerRad * engagement;
-    const maxTorque = this.maxCapacityTorqueNm * engagement;
+    const maxTorque = effCapacity * engagement;
 
     const r = sanitizeFinite(params.signedTotalRatio, 0);
     const nAbs = Math.abs(r);
@@ -147,6 +180,7 @@ export class ClutchRuntime {
     state.slipRadS = slipRadS;
     state.slipping = Math.abs(slipRadS) > 2.5 && engagement > 0.05;
     state.transmittedTorqueNm = sanitizeFinite(transmittedTorqueNm, 0);
+    state.slipPowerW = Math.abs(state.transmittedTorqueNm * slipRadS);
     return state.transmittedTorqueNm;
   }
 
@@ -179,22 +213,25 @@ export class ClutchRuntime {
     },
   ): number {
     const clampedPedal = clampFinite(params.pedalInput, 0, 1, 0);
-    const engagement = clampFinite(1 - clampedPedal, 0, 1, 0);
+    const engagement = this.computeEngagementFromPedal(clampedPedal);
+    const effCapacity = this.getEffectiveMaxCapacity(state);
 
     state.pedalInput = clampedPedal;
     state.engagement = engagement;
-    state.maxCapacityTorqueNm = this.maxCapacityTorqueNm;
+    state.bitePointPedal = this.bitePointPedal;
+    state.maxCapacityTorqueNm = effCapacity;
 
-    if (!params.gearConnected || engagement <= 1e-4 || params.signedTotalRatio === 0) {
+    if (!params.gearConnected || engagement <= 1e-4 || effCapacity <= 1e-4 || params.signedTotalRatio === 0) {
       state.slipping = false;
       state.slipRadS = 0;
       state.transmittedTorqueNm = 0;
+      state.slipPowerW = 0;
       return 0;
     }
 
     const dtS = Math.max(0, sanitizeFinite(params.dtS, 0));
     const cEff = this.dampingNmSPerRad * engagement;
-    const maxTorque = this.maxCapacityTorqueNm * engagement;
+    const maxTorque = effCapacity * engagement;
     const r = sanitizeFinite(params.signedTotalRatio, 0);
     const eff = clampFinite(params.drivetrainEfficiency, 0, 1, 1);
     const nDriven = Math.max(1, params.drivenWheelCount);
@@ -239,6 +276,7 @@ export class ClutchRuntime {
     state.slipRadS = slipRadS;
     state.slipping = Math.abs(slipRadS) > 2.5 && engagement > 0.05;
     state.transmittedTorqueNm = sanitizeFinite(transmittedTorqueNm, 0);
+    state.slipPowerW = Math.abs(state.transmittedTorqueNm * slipRadS);
     return state.transmittedTorqueNm;
   }
 }

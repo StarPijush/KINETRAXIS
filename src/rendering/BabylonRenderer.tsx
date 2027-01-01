@@ -442,8 +442,12 @@ export function BabylonRenderer({
   // Dynamic graphics settings update without engine rebuild
   useEffect(() => {
     sceneRef.current?.applyGraphicsSettings(graphics);
+    if (drivingViewport?.active) {
+      drivingSceneRef.current?.applyGraphicsSettings(graphics);
+    }
     lifecycleRef.current?.setFrameRateLimit(graphics.frameRateLimit);
   }, [
+    drivingViewport?.active,
     graphics.resolutionScale,
     graphics.overallQuality,
     graphics.shadowQuality,

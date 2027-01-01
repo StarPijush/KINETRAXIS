@@ -3,12 +3,15 @@ import type { StructuralEnergySnapshot } from './StructuralTypes';
 
 /**
  * Computes instantaneous structural mechanical energy terms:
- * - Kinetic energy:           Ek = 0.5 * sum_i m_i * |v_i|^2 (dynamic nodes)
- * - Axial elastic potential:  Ep = 0.5 * sum_b k_b * (L_b - L0_b)^2 (active intact beams)
- * - Bending potential:        Eb (passed from BendingConstraintSolver)
- * - Torsional potential:      Et (passed from TorsionalConstraintSolver)
- * - Gravitational potential:  Eg = sum_i m_i * g * (z_i - z_ref_i) (dynamic nodes)
- * - Plastic work dissipated:  Wp (cumulative permanent deformation energy)
+ * - Kinetic energy:             Ek = 0.5 * sum_i m_i * |v_i|^2 (dynamic nodes)
+ * - Axial elastic potential:    Ep = 0.5 * sum_b k_b * (L_b - L0_b)^2 (active intact beams)
+ * - Bending potential:          Eb (passed from BendingConstraintSolver)
+ * - Torsional potential:        Et (passed from TorsionalConstraintSolver)
+ * - Gravitational potential:    Eg = sum_i m_i * g * (z_i - z_ref_i) (dynamic nodes)
+ * - Damping losses:             Wd = Wd_axial + Wd_bending + Wd_torsional
+ * - Plastic work dissipated:    Wp (cumulative permanent deformation energy)
+ * - Fracture energy released:   Wf (elastic strain energy lost when beams transition to broken)
+ * - Numerical residual:         R  = total - (initial + externalWork - (Wd + Wp + Wf))
  */
 export function computeInstantaneousEnergy(
   graph: StructuralGraph,
@@ -19,6 +22,12 @@ export function computeInstantaneousEnergy(
   bendingPotentialEnergyJ = 0,
   torsionalPotentialEnergyJ = 0,
   plasticWorkJ = 0,
+  breakdown?: {
+    axialDampingEnergyLossJ?: number;
+    bendingDampingEnergyLossJ?: number;
+    torsionalDampingEnergyLossJ?: number;
+    fractureEnergyJ?: number;
+  },
 ): StructuralEnergySnapshot {
   let kinetic = 0;
   let grav = 0;
@@ -53,8 +62,18 @@ export function computeInstantaneousEnergy(
     elastic += 0.5 * graph.beamStiffness[i] * ext * ext;
   }
 
+  const axialDampingEnergyLossJ = breakdown?.axialDampingEnergyLossJ ?? dampingEnergyLossJ;
+  const bendingDampingEnergyLossJ = breakdown?.bendingDampingEnergyLossJ ?? 0;
+  const torsionalDampingEnergyLossJ = breakdown?.torsionalDampingEnergyLossJ ?? 0;
+  const fractureEnergyJ = breakdown?.fractureEnergyJ ?? 0;
+  const totalDampingJ = breakdown
+    ? axialDampingEnergyLossJ + bendingDampingEnergyLossJ + torsionalDampingEnergyLossJ
+    : dampingEnergyLossJ;
+  const totalPhysicalDissipationJ = totalDampingJ + plasticWorkJ + fractureEnergyJ;
+
   const total = kinetic + elastic + bendingPotentialEnergyJ + torsionalPotentialEnergyJ + grav;
-  const expected = initialTotalEnergyJ + externalWorkJ - dampingEnergyLossJ - plasticWorkJ;
+  const expected = initialTotalEnergyJ + externalWorkJ - totalPhysicalDissipationJ;
+  const residual = total - expected;
 
   return {
     kineticEnergyJ: kinetic,
@@ -63,10 +82,16 @@ export function computeInstantaneousEnergy(
     torsionalPotentialEnergyJ,
     gravitationalPotentialEnergyJ: grav,
     externalWorkJ,
-    dampingEnergyLossJ,
+    axialDampingEnergyLossJ,
+    bendingDampingEnergyLossJ,
+    torsionalDampingEnergyLossJ,
+    dampingEnergyLossJ: totalDampingJ,
     plasticWorkJ,
+    fractureEnergyJ,
+    totalPhysicalDissipationJ,
     totalMechanicalEnergyJ: total,
-    energyBalanceErrorJ: total - expected,
+    energyBalanceErrorJ: residual,
+    numericalResidualJ: residual,
   };
 }
 
@@ -78,9 +103,15 @@ export function createEmptyEnergySnapshot(): StructuralEnergySnapshot {
     torsionalPotentialEnergyJ: 0,
     gravitationalPotentialEnergyJ: 0,
     externalWorkJ: 0,
+    axialDampingEnergyLossJ: 0,
+    bendingDampingEnergyLossJ: 0,
+    torsionalDampingEnergyLossJ: 0,
     dampingEnergyLossJ: 0,
     plasticWorkJ: 0,
+    fractureEnergyJ: 0,
+    totalPhysicalDissipationJ: 0,
     totalMechanicalEnergyJ: 0,
     energyBalanceErrorJ: 0,
+    numericalResidualJ: 0,
   };
 }

@@ -68,6 +68,60 @@ export function computeAxialStiffnessNM(
   return (material.youngsModulusPa * crossSectionAreaM2) / restLengthM;
 }
 
+export interface DerivedBeamLimits {
+  readonly maxTensionN: number;
+  readonly maxCompressionN: number;
+  readonly breakStrain: number;
+  readonly hardeningRatio: number;
+  readonly fractureStressMultiplier: number;
+  readonly effectiveTensionStressPa: number;
+  readonly effectiveCompressionStressPa: number;
+}
+
+/**
+ * Derives authoritative 1D beam yield, fracture, and hardening limits directly from
+ * a single `StructuralMaterial` definition and member cross-sectional area (SI units).
+ * Eliminates duplicated hardcoded force limits in vehicle chassis manifests.
+ */
+export function deriveBeamLimitsFromMaterial(
+  material: StructuralMaterial,
+  crossSectionAreaM2: number,
+  options?: {
+    tensionSectionFactor?: number;
+    compressionSectionFactor?: number;
+  },
+): DerivedBeamLimits {
+  if (!Number.isFinite(crossSectionAreaM2) || crossSectionAreaM2 <= 0) {
+    throw new RangeError('deriveBeamLimitsFromMaterial requires crossSectionAreaM2 > 0.');
+  }
+  const baseFactor = material.sectionBucklingFactor ?? 1.0;
+  const fT = options?.tensionSectionFactor ?? baseFactor;
+  const fC = options?.compressionSectionFactor ?? baseFactor;
+  if (!Number.isFinite(fT) || fT <= 0 || fT > 1) {
+    throw new RangeError(`Invalid tensionSectionFactor ${fT}; must be in (0, 1].`);
+  }
+  if (!Number.isFinite(fC) || fC <= 0 || fC > 1) {
+    throw new RangeError(`Invalid compressionSectionFactor ${fC}; must be in (0, 1].`);
+  }
+
+  const yieldT = material.yieldTensilePa ?? material.tensileStrengthPa;
+  const yieldC = material.yieldCompressivePa ?? material.compressiveStrengthPa;
+  const effectiveTensionStressPa = yieldT * fT;
+  const effectiveCompressionStressPa = yieldC * fC;
+  const ratioT = material.tensileStrengthPa / yieldT;
+  const ratioC = material.compressiveStrengthPa / yieldC;
+
+  return {
+    maxTensionN: effectiveTensionStressPa * crossSectionAreaM2,
+    maxCompressionN: effectiveCompressionStressPa * crossSectionAreaM2,
+    breakStrain: material.failureStrain,
+    hardeningRatio: material.hardeningRatio ?? 0.15,
+    fractureStressMultiplier: Math.max(1.15, Math.min(ratioT, ratioC) > 1 ? Math.max(ratioT, ratioC) : 1.6),
+    effectiveTensionStressPa,
+    effectiveCompressionStressPa,
+  };
+}
+
 export function createStructuralBeamSpec(spec: StructuralBeamSpec): StructuralBeamSpec {
   return validateStructuralBeamSpec({
     ...spec,

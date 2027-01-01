@@ -158,6 +158,7 @@ export interface BeamMetricsSummary {
   maxCompressionN: number;
   maxStressEstimatePa: number;
   newPlasticWorkJ: number;
+  newFractureEnergyJ: number;
   newlyBrokenIndices: Array<{ idx: number; cause: 'tension' | 'compression' | 'strain' | 'damage' }>;
 }
 
@@ -180,6 +181,7 @@ export function updateBeamMetricsAndStates(
   let maxCompressionN = 0;
   let maxStressEstimatePa = 0;
   let newPlasticWorkJ = 0;
+  let newFractureEnergyJ = 0;
   const newlyBrokenIndices: Array<{ idx: number; cause: 'tension' | 'compression' | 'strain' | 'damage' }> = [];
 
   const pos = graph.pos;
@@ -294,6 +296,13 @@ export function updateBeamMetricsAndStates(
         fractureCause = 'damage';
       }
       if (fractureCause !== null) {
+        // Record exact elastic strain energy released at fracture (broken beams are skipped on all later ticks)
+        const activeExt =
+          (m === BEAM_MODE_CODE.tension_only && extElastic <= 0) ||
+          (m === BEAM_MODE_CODE.compression_only && extElastic >= 0)
+            ? 0
+            : extElastic;
+        newFractureEnergyJ += 0.5 * k * activeExt * activeExt;
         state[i] = BEAM_STATE_CODE.broken;
         forceArr[i] = 0;
         stressArr[i] = 0;
@@ -325,6 +334,7 @@ export function updateBeamMetricsAndStates(
     maxCompressionN,
     maxStressEstimatePa,
     newPlasticWorkJ,
+    newFractureEnergyJ,
     newlyBrokenIndices,
   };
 }

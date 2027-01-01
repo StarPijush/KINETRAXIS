@@ -34,32 +34,58 @@ export class DrivingCameraController {
   private orbitYaw = Math.PI * 0.22;
   private orbitPitch = 0.28;
   private orbitDistance = 7.4;
-  private dragging = false;
-  private lastPointerX = 0;
-  private lastPointerY = 0;
+  private readonly activePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDistance: number | null = null;
 
   private readonly rigState = createInitialCameraRigState();
   private readonly targetVec = new Vector3(0, 0.58, 4.5);
 
+  private computePinchDistance(): number | null {
+    if (this.activePointers.size < 2) return null;
+    const pts = Array.from(this.activePointers.values());
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    return Math.hypot(dx, dy);
+  }
+
   private readonly handlePointerDown = (e: PointerEvent) => {
     if (this.mode !== 'orbit') return;
-    this.dragging = true;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
+    if (e.target !== this.canvas) return;
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.lastPinchDistance = this.computePinchDistance();
   };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
-    if (!this.dragging || this.mode !== 'orbit') return;
-    const dx = e.clientX - this.lastPointerX;
-    const dy = e.clientY - this.lastPointerY;
-    this.lastPointerX = e.clientX;
-    this.lastPointerY = e.clientY;
+    if (this.mode !== 'orbit') return;
+    const prev = this.activePointers.get(e.pointerId);
+    if (!prev) return;
+
+    if (this.activePointers.size >= 2) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const nextDist = this.computePinchDistance();
+      if (this.lastPinchDistance !== null && nextDist !== null) {
+        const delta = this.lastPinchDistance - nextDist;
+        this.orbitDistance = Math.max(3.6, Math.min(20, this.orbitDistance + delta * 0.025));
+      }
+      this.lastPinchDistance = nextDist;
+      return;
+    }
+
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.orbitYaw -= dx * 0.0065;
     this.orbitPitch = Math.max(0.08, Math.min(1.15, this.orbitPitch + dy * 0.0055));
   };
 
-  private readonly handlePointerUp = () => {
-    this.dragging = false;
+  private readonly handlePointerUp = (e: PointerEvent) => {
+    this.activePointers.delete(e.pointerId);
+    this.lastPinchDistance = this.computePinchDistance();
+  };
+
+  private readonly handlePointerCancel = (e: PointerEvent) => {
+    this.activePointers.delete(e.pointerId);
+    this.lastPinchDistance = this.computePinchDistance();
   };
 
   private readonly handleWheel = (e: WheelEvent) => {
@@ -78,6 +104,7 @@ export class DrivingCameraController {
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerCancel);
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: true });
   }
 
@@ -88,7 +115,8 @@ export class DrivingCameraController {
   public setMode(mode: DrivingCameraMode): void {
     this.mode = mode;
     if (mode !== 'orbit') {
-      this.dragging = false;
+      this.activePointers.clear();
+      this.lastPinchDistance = null;
     }
   }
 
@@ -101,6 +129,8 @@ export class DrivingCameraController {
 
   public reset(): void {
     this.rigState.initialized = false;
+    this.activePointers.clear();
+    this.lastPinchDistance = null;
     this.orbitYaw = Math.PI * 0.22;
     this.orbitPitch = 0.28;
     this.orbitDistance = 7.4;
@@ -160,9 +190,12 @@ export class DrivingCameraController {
   }
 
   public dispose(): void {
+    this.activePointers.clear();
+    this.lastPinchDistance = null;
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerCancel);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.camera.dispose();
   }

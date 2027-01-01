@@ -11,6 +11,10 @@ export interface SteeringState {
   frontLeftAngleRad: number;
   /** Computed front-right road wheel angle (rad). */
   frontRightAngleRad: number;
+  /** Steering rack lateral displacement (m). */
+  rackPositionM?: number;
+  /** Estimated steering-wheel self-aligning torque feedback (N·m). */
+  aligningTorqueNm?: number;
 }
 
 export function createInitialSteeringState(): SteeringState {
@@ -19,6 +23,8 @@ export function createInitialSteeringState(): SteeringState {
     centerAngleRad: 0,
     frontLeftAngleRad: 0,
     frontRightAngleRad: 0,
+    rackPositionM: 0,
+    aligningTorqueNm: 0,
   };
 }
 
@@ -27,6 +33,8 @@ export function resetSteeringState(state: SteeringState): void {
   state.centerAngleRad = 0;
   state.frontLeftAngleRad = 0;
   state.frontRightAngleRad = 0;
+  state.rackPositionM = 0;
+  state.aligningTorqueNm = 0;
 }
 
 /**
@@ -130,5 +138,26 @@ export class SteeringSystem {
 
     state.frontLeftAngleRad = angles.frontLeftRad;
     state.frontRightAngleRad = angles.frontRightRad;
+    const rackTravelPerRad = this.config.rackTravelMPerRad ?? 0.095;
+    state.rackPositionM = state.centerAngleRad * rackTravelPerRad;
+  }
+
+  /**
+   * Computes steering wheel self-aligning torque feedback (N·m) from front tyre
+   * lateral force × (mechanical caster trail + pneumatic trail) / steering ratio.
+   */
+  public updateAligningTorque(
+    state: SteeringState,
+    frontLeftFyN: number,
+    frontRightFyN: number,
+  ): number {
+    const casterM = this.config.casterTrailM ?? 0.028;
+    const pneumaticTrailM = 0.022;
+    const ratio = Math.max(4, this.config.steeringRatio ?? 14.5);
+    const totalTrailM = casterM + pneumaticTrailM;
+    const kingpinMomentNm = (frontLeftFyN + frontRightFyN) * totalTrailM;
+    const wheelTorqueNm = clampFinite(kingpinMomentNm / ratio, -25, 25, 0);
+    state.aligningTorqueNm = wheelTorqueNm;
+    return wheelTorqueNm;
   }
 }

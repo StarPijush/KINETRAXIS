@@ -7,7 +7,9 @@ import {
   type DashboardSettings,
   type DrivingControlLayout,
   type DrivingControlSettings,
+  type GraphicsSettings,
   type HandbrakeInputMode,
+  type QualityTier,
   type SpeedUnit,
   type SteeringInputMode,
   type SteeringResponseCurve,
@@ -22,6 +24,14 @@ interface DrivingControlSettingsProps {
   dashboardSettings: DashboardSettings;
   speedUnit: SpeedUnit;
   audioUnlocked: boolean;
+  graphicsSettings?: GraphicsSettings;
+  isFullscreen?: boolean;
+  ignitionOn?: boolean;
+  onUpdateGraphicsQuality?: (tier: QualityTier) => void;
+  onToggleFullscreen?: () => void;
+  onToggleIgnition?: () => void;
+  onShutdownEngine?: () => void;
+  onRefuel?: () => void;
   onChange: (patch: Partial<DrivingControlSettings>) => void;
   onChangeAudio: (patch: Partial<AudioSettings>) => void;
   onChangeDashboard: (patch: Partial<DashboardSettings>) => void;
@@ -65,12 +75,27 @@ const RPM_STYLE_OPTIONS: Array<{ id: DashboardRpmStyle; label: string }> = [
   { id: 'bar', label: 'Linear' },
 ];
 
+const QUALITY_OPTIONS: Array<{ id: QualityTier; label: string }> = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Med' },
+  { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
+
 export function DrivingControlSettingsPanel({
   settings,
   audioSettings,
   dashboardSettings,
   speedUnit,
   audioUnlocked,
+  graphicsSettings,
+  isFullscreen = false,
+  ignitionOn = true,
+  onUpdateGraphicsQuality,
+  onToggleFullscreen,
+  onToggleIgnition,
+  onShutdownEngine,
+  onRefuel,
   onChange,
   onChangeAudio,
   onChangeDashboard,
@@ -302,6 +327,83 @@ export function DrivingControlSettingsPanel({
               className="w-full accent-amber-400"
             />
           </label>
+
+          {graphicsSettings && onUpdateGraphicsQuality && (
+            <div className="border-t border-white/10 pt-2.5">
+              <div className="mb-1.5 text-[10px] uppercase tracking-[0.14em] text-zinc-400">
+                Rendering Quality
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {QUALITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateGraphicsQuality(opt.id)}
+                    className={`border min-h-[40px] py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] cursor-pointer ${
+                      graphicsSettings.overallQuality === opt.id
+                        ? 'border-amber-400/80 bg-amber-500/15 text-white'
+                        : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-[9.5px] text-zinc-500">
+                Adjusts resolution, shadows, and terrain mesh detail without changing physics.
+              </p>
+            </div>
+          )}
+
+          {(onToggleFullscreen || onToggleIgnition || onShutdownEngine || onRefuel) && (
+            <div className="border-t border-white/10 pt-2.5">
+              <div className="mb-1.5 text-[10px] uppercase tracking-[0.14em] text-zinc-400">
+                Vehicle &amp; Display Actions
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {onToggleIgnition && (
+                  <button
+                    type="button"
+                    onClick={onToggleIgnition}
+                    className={`border min-h-[42px] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] cursor-pointer ${
+                      ignitionOn
+                        ? 'border-emerald-400/60 bg-emerald-500/12 text-emerald-200'
+                        : 'border-amber-400/60 bg-amber-500/12 text-amber-200'
+                    }`}
+                  >
+                    {ignitionOn ? 'Ignition On' : 'Ignition Off'}
+                  </button>
+                )}
+                {onShutdownEngine && (
+                  <button
+                    type="button"
+                    onClick={onShutdownEngine}
+                    className="border border-white/12 bg-white/5 min-h-[42px] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-200 hover:border-red-400/60 hover:text-red-200 cursor-pointer"
+                  >
+                    Stop Engine
+                  </button>
+                )}
+                {onRefuel && (
+                  <button
+                    type="button"
+                    onClick={onRefuel}
+                    className="border border-sky-400/45 bg-sky-500/10 min-h-[42px] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+                  >
+                    Refuel Full
+                  </button>
+                )}
+                {onToggleFullscreen && (
+                  <button
+                    type="button"
+                    onClick={onToggleFullscreen}
+                    className="border border-white/12 bg-white/5 min-h-[42px] px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-200 hover:bg-white/12 cursor-pointer"
+                  >
+                    {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

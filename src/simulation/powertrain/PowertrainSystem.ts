@@ -88,6 +88,12 @@ export class PowertrainSystem {
       state.controls.throttle,
       engStalledOrOff,
       config,
+      {
+        ignitionOn: state.engine.ignitionOn ?? true,
+        shuttingDown: state.engine.shuttingDown ?? false,
+        failed: state.engine.status === 'FAILED',
+        fuelAvailable: state.engine.fuelAvailable ?? true,
+      },
     );
     const engineFree = !engStalledOrOff && !engOutput.stallDetected;
 
@@ -174,6 +180,8 @@ export class PowertrainSystem {
     state: PowertrainSimulationState;
     config: SimulationConfig;
     averageDrivenWheelOmegaRadS: number;
+    leftDrivenWheelOmegaRadS?: number;
+    rightDrivenWheelOmegaRadS?: number;
     vehicleMassKg: number;
     wheelRadiusM: number;
     wheelInertiaKgM2: number;
@@ -186,13 +194,26 @@ export class PowertrainSystem {
     vehicleForwardSpeedMS?: number;
     /** Optional Phase 5.4 engine & drivetrain damage modifiers (undefined in default rigid_body mode). */
     damageModifiers?: PowertrainDamageModifiers;
+    /** Optional Phase 6.0 thermal consequence modifiers. */
+    thermalEngineTorqueFactor?: number;
+    thermalEngineFrictionAddNm?: number;
+    thermalTransmissionEffFactor?: number;
+    thermalClutchCapacityFactor?: number;
+    thermalClutchWearFactor?: number;
     dtS: number;
     tick: number;
-  }): { perWheelDriveTorqueNm: number } {
+  }): {
+    perWheelDriveTorqueNm: number;
+    leftDrivenWheelTorqueNm: number;
+    rightDrivenWheelTorqueNm: number;
+    drivetrainLossPowerW: number;
+  } {
     const {
       state,
       config,
       averageDrivenWheelOmegaRadS,
+      leftDrivenWheelOmegaRadS,
+      rightDrivenWheelOmegaRadS,
       vehicleMassKg,
       wheelRadiusM,
       wheelInertiaKgM2,
@@ -201,13 +222,28 @@ export class PowertrainSystem {
       predictAverageDrivenWheelOmega,
       vehicleForwardSpeedMS,
       damageModifiers,
+      thermalEngineTorqueFactor,
+      thermalEngineFrictionAddNm,
+      thermalTransmissionEffFactor,
+      thermalClutchCapacityFactor,
+      thermalClutchWearFactor,
       dtS,
       tick,
     } = params;
 
     state.warnings.length = 0;
 
-    // 1. Validate & apply gear change using physical driven-wheel speed, clutch interlock, and damage restrictions
+    // Apply thermal capacity degradation directly to clutch state before evaluation
+    if (thermalClutchCapacityFactor !== undefined) {
+      state.clutch.thermalCapacityFactor = thermalClutchCapacityFactor;
+    }
+    if (thermalClutchWearFactor !== undefined) {
+      state.clutch.wearCapacityFactor = thermalClutchWearFactor;
+      state.clutch.failed = thermalClutchWearFactor <= 0.09;
+    }
+    state.clutch.damageCapacityFactor = damageModifiers ? damageModifiers.clutchCapacityFactor : 1;
+
+    // 1. Validate & apply gear change using physical driven-wheel speed, clutch interlock / mechanical mode, and damage restrictions
     if (damageModifiers && state.controls.requestedGear > damageModifiers.gearboxMaxGear) {
       state.controls.requestedGear = damageModifiers.gearboxMaxGear;
     }
@@ -218,7 +254,7 @@ export class PowertrainSystem {
       vehicleForwardSpeedMS !== undefined
         ? vehicleForwardSpeedMS
         : averageDrivenWheelOmegaRadS * wheelRadiusM;
-    this.handleGearRequest(state, config, diffInputOmega, speedMS, tick);
+    this.handleGearRequest(state, config, diffInputOmega, speedMS, tick, dtS);
     this.expireStarterFeedback(state, tick);
 
     // 1b. If starter motor is actively cranking, integrate crankshaft decoupled from wheels
@@ -240,29 +276,55 @@ export class PowertrainSystem {
       state.clutch.slipping = false;
       state.clutch.slipRadS = 0;
       state.clutch.transmittedTorqueNm = 0;
+      state.clutch.slipPowerW = 0;
       state.clutch.pedalInput = state.controls.clutch;
-      state.clutch.engagement = Math.max(0, Math.min(1, 1 - state.controls.clutch));
+      state.clutch.engagement = this.clutch.computeEngagementFromPedal(state.controls.clutch);
       this.drivetrain.gearbox.update(state.gearbox, 0, diffInputOmega, tick, state.warnings);
-      this.drivetrain.differential.update(
+      this.drivetrain.differential.updateSplit(
         state.differential,
         0,
         averageDrivenWheelOmegaRadS,
         tick,
         state.warnings,
+        {
+          leftWheelOmegaRadS: leftDrivenWheelOmegaRadS,
+          rightWheelOmegaRadS: rightDrivenWheelOmegaRadS,
+          differentialType: config.differentialTypeOverride,
+          efficiencyScale: thermalTransmissionEffFactor,
+          enableBacklash: config.enableDrivelineBacklash,
+          dtS,
+        },
       );
-      return { perWheelDriveTorqueNm: 0 };
+      return {
+        perWheelDriveTorqueNm: 0,
+        leftDrivenWheelTorqueNm: 0,
+        rightDrivenWheelTorqueNm: 0,
+        drivetrainLossPowerW: 0,
+      };
     }
 
-    // 2. Pre-evaluate engine torque once for consistent implicit clutch solve (+ optional Phase 5.4 engine damage)
+    // 2. Pre-evaluate engine torque once for consistent implicit clutch solve (+ Phase 5.4 damage & Phase 6.0 thermal)
     if (damageModifiers?.engineShutdown) {
       state.engine.status = 'OFF';
+      state.engine.operationState = 'OFF';
     }
-    const engStalledOrOff = state.engine.status === 'STALLED' || state.engine.status === 'OFF';
+    const engStalledOrOff =
+      state.engine.status === 'STALLED' ||
+      state.engine.status === 'OFF' ||
+      state.engine.status === 'FAILED';
     const rawEngOutput = this.engine.evaluateTorque(
       state.engine.rpm,
       state.controls.throttle,
       engStalledOrOff,
       config,
+      {
+        ignitionOn: state.engine.ignitionOn ?? true,
+        shuttingDown: state.engine.shuttingDown ?? false,
+        failed: state.engine.status === 'FAILED',
+        fuelAvailable: state.engine.fuelAvailable ?? true,
+        thermalTorqueFactor: thermalEngineTorqueFactor,
+        extraFrictionNm: thermalEngineFrictionAddNm,
+      },
     );
     const engOutput = damageModifiers
       ? {
@@ -288,9 +350,12 @@ export class PowertrainSystem {
     );
     const fd = this.drivetrain.differential.definition.finalDriveRatio;
     const signedTotalRatio = state.gearbox.activeRatio * fd;
+    const effScale = thermalTransmissionEffFactor ?? 1;
     const baseDrivetrainEff =
       this.drivetrain.gearbox.definition.efficiency *
-      this.drivetrain.differential.definition.efficiency;
+      this.drivetrain.differential.definition.efficiency *
+      effScale *
+      effScale;
     const drivetrainEff = damageModifiers
       ? baseDrivetrainEff * damageModifiers.gearboxEfficiencyFactor * damageModifiers.diffTorqueFactor
       : baseDrivetrainEff;
@@ -352,9 +417,7 @@ export class PowertrainSystem {
       engOutput,
     );
 
-    const scaledClutchTorqueNm = damageModifiers
-      ? clutchTorqueNm * damageModifiers.clutchCapacityFactor
-      : clutchTorqueNm;
+    const scaledClutchTorqueNm = clutchTorqueNm;
 
     // 5. Propagate torque through gearbox & differential ONLY (wheel integration belongs to Phase 3)
     const rawGearboxOutTorqueNm = this.drivetrain.gearbox.update(
@@ -363,25 +426,46 @@ export class PowertrainSystem {
       diffInputOmega,
       tick,
       state.warnings,
+      effScale,
     );
     const gearboxOutTorqueNm = damageModifiers
       ? rawGearboxOutTorqueNm * damageModifiers.gearboxEfficiencyFactor
       : rawGearboxOutTorqueNm;
 
-    const rawPerWheelDriveTorqueNm = this.drivetrain.differential.update(
+    const split = this.drivetrain.differential.updateSplit(
       state.differential,
       gearboxOutTorqueNm,
       averageDrivenWheelOmegaRadS,
       tick,
       state.warnings,
+      {
+        leftWheelOmegaRadS: leftDrivenWheelOmegaRadS,
+        rightWheelOmegaRadS: rightDrivenWheelOmegaRadS,
+        differentialType: config.differentialTypeOverride,
+        efficiencyScale: effScale,
+        enableBacklash: config.enableDrivelineBacklash,
+        dtS,
+      },
     );
-    const perWheelDriveTorqueNm = damageModifiers
-      ? damageModifiers.drivelineConnected
-        ? rawPerWheelDriveTorqueNm * damageModifiers.diffTorqueFactor
-        : 0
-      : rawPerWheelDriveTorqueNm;
 
-    return { perWheelDriveTorqueNm };
+    const dmgScale = damageModifiers ? (damageModifiers.drivelineConnected ? damageModifiers.diffTorqueFactor : 0) : 1;
+    const perWheelDriveTorqueNm = split.perWheelAverageTorqueNm * dmgScale;
+    const leftDrivenWheelTorqueNm = split.leftWheelTorqueNm * dmgScale;
+    const rightDrivenWheelTorqueNm = split.rightWheelTorqueNm * dmgScale;
+
+    // Real mechanical loss power dissipated in gearbox + differential oil
+    const gbInputPowerW = Math.abs(scaledClutchTorqueNm * gearboxInputOmega);
+    const gbLossW = gbInputPowerW * Math.max(0, 1 - state.gearbox.efficiency);
+    const diffInputPowerW = Math.abs(gearboxOutTorqueNm * diffInputOmega);
+    const diffLossW = diffInputPowerW * Math.max(0, 1 - state.differential.efficiency);
+    const drivetrainLossPowerW = gbLossW + diffLossW;
+
+    return {
+      perWheelDriveTorqueNm,
+      leftDrivenWheelTorqueNm,
+      rightDrivenWheelTorqueNm,
+      drivetrainLossPowerW,
+    };
   }
 
   private handleGearRequest(
@@ -390,6 +474,7 @@ export class PowertrainSystem {
     diffInputOmegaRadS: number,
     vehicleSpeedMS: number,
     tick: number,
+    dtS?: number,
   ): void {
     const prevRejection = state.gearbox.lastShiftRejection ?? null;
     const requestedGear = state.controls.requestedGear;
@@ -404,11 +489,15 @@ export class PowertrainSystem {
       state.warnings,
       {
         transmissionMode: config.transmissionMode,
+        shiftMode: config.shiftMode,
+        reverseLockoutType: config.reverseLockoutType,
         clutchPedalInput: state.controls.clutch,
         clutchDisengageThreshold: config.clutchShiftDisengageThreshold,
+        engineOmegaRadS: state.engine.angularVelocityRadS,
         vehicleSpeedMS,
         reverseMaxEngagementSpeedMS: config.reverseMaxEngagementSpeedMS,
         warningHoldTicks: config.shiftWarningHoldTicks,
+        dtS,
       },
     );
 

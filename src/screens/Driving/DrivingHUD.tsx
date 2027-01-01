@@ -2,7 +2,11 @@ import { useState } from 'react';
 import {
   Camera,
   ChevronRight,
+  Eye,
+  EyeOff,
   LogOut,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
@@ -23,6 +27,8 @@ import type {
   AudioSettings,
   DashboardSettings,
   DrivingControlSettings,
+  GraphicsSettings,
+  QualityTier,
   SpeedUnit,
 } from '../../data/settings';
 import { InstrumentCluster } from './InstrumentCluster';
@@ -84,6 +90,13 @@ interface DrivingHUDProps {
   onSelectGear: (gear: GearIndex) => void;
   onShiftUp: () => void;
   onShiftDown: () => void;
+  graphicsSettings?: GraphicsSettings;
+  isFullscreen?: boolean;
+  onUpdateGraphicsQuality?: (tier: QualityTier) => void;
+  onToggleFullscreen?: () => void;
+  onToggleIgnition?: () => void;
+  onShutdownEngine?: () => void;
+  onRefuel?: () => void;
 }
 
 function radToDeg(rad: number): string {
@@ -144,9 +157,17 @@ export function DrivingHUD({
   onSelectGear,
   onShiftUp,
   onShiftDown,
+  graphicsSettings,
+  isFullscreen = false,
+  onUpdateGraphicsQuality,
+  onToggleFullscreen,
+  onToggleIgnition,
+  onShutdownEngine,
+  onRefuel,
 }: DrivingHUDProps) {
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [hudMinimal, setHudMinimal] = useState(false);
 
   const vehicle = snapshot?.vehicle ?? null;
   const speedMs = vehicle?.diagnostics.forwardSpeedMS ?? snapshot?.estimatedLongitudinalSpeedMS ?? 0;
@@ -185,140 +206,178 @@ export function DrivingHUD({
         <div className="pointer-events-auto grid grid-cols-3 sm:flex sm:flex-wrap sm:justify-end gap-1 shrink-0">
           <button
             type="button"
-            onClick={onToggleAudioMute}
-            className={`flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.08em] transition-colors cursor-pointer backdrop-blur-md ${
-              audioSettings.muted
-                ? 'border-red-400/55 bg-[#121518]/88 text-red-300'
-                : !audioUnlocked
-                  ? 'border-amber-400/70 bg-amber-500/18 text-amber-200'
-                  : 'border-white/14 bg-[#0b0d10]/88 text-emerald-300 hover:bg-white/12'
-            }`}
-            title={
-              audioSettings.muted
-                ? 'Unmute Audio'
-                : !audioUnlocked
-                  ? 'Enable Audio'
-                  : 'Mute Audio'
-            }
-            aria-label={
-              audioSettings.muted
-                ? 'Unmute audio'
-                : !audioUnlocked
-                  ? 'Enable audio'
-                  : 'Mute audio'
-            }
-          >
-            {audioSettings.muted ? (
-              <VolumeX className="h-3.5 w-3.5" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden xl:inline">
-              {audioSettings.muted ? 'Muted' : audioEffectivelyOff ? 'Enable Audio' : 'Sound'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onTogglePause}
-            className="flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
-            title="Pause / Resume (P)"
-            aria-label={sessionState.phase === 'paused' ? 'Resume simulation' : 'Pause simulation'}
-          >
-            {sessionState.phase === 'paused' ? (
-              <Play className="h-3.5 w-3.5" />
-            ) : (
-              <Pause className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden md:inline">
-              {sessionState.phase === 'paused' ? 'Resume' : 'Pause'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onReset}
-            className="flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
-            title="Reset Vehicle (R)"
-            aria-label="Reset vehicle"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Reset</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onCycleCamera}
-            className="flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
-            title="Cycle Camera (C)"
-            aria-label="Cycle camera mode"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">{DRIVING_CAMERA_LABELS[cameraMode]}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
-              setControlsOpen((o) => !o);
+              setHudMinimal((m) => !m);
+              setControlsOpen(false);
               setTelemetryOpen(false);
             }}
-            className={`flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.1em] transition-colors cursor-pointer backdrop-blur-md ${
-              controlsOpen
-                ? 'border-amber-400/75 bg-[#0b0d10]/96 text-white'
+            className={`flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.08em] transition-colors cursor-pointer backdrop-blur-md ${
+              hudMinimal
+                ? 'border-amber-400/75 bg-amber-500/18 text-amber-200'
                 : 'border-white/14 bg-[#0b0d10]/88 text-zinc-200 hover:bg-white/12'
             }`}
-            title="Driving Setup (Audio / Cluster / Controls)"
-            aria-label="Toggle driving setup"
+            title={hudMinimal ? 'Show Full HUD' : 'Minimal HUD'}
+            aria-label={hudMinimal ? 'Show full HUD' : 'Switch to minimal HUD'}
           >
-            <Settings2 className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Setup</span>
+            {hudMinimal ? <Eye className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> : <EyeOff className="h-4 w-4 sm:h-3.5 sm:w-3.5" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setTelemetryOpen((o) => !o);
-              setControlsOpen(false);
-            }}
-            className={`flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.1em] transition-colors cursor-pointer backdrop-blur-md ${
-              telemetryOpen
-                ? 'border-amber-400/75 bg-[#0b0d10]/96 text-white'
-                : 'border-white/14 bg-[#0b0d10]/88 text-zinc-200 hover:bg-white/12'
-            }`}
-            title="Live Telemetry"
-            aria-label="Toggle telemetry panel"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Telemetry</span>
-          </button>
+          {!hudMinimal && (
+            <>
+              <button
+                type="button"
+                onClick={onToggleAudioMute}
+                className={`flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.08em] transition-colors cursor-pointer backdrop-blur-md ${
+                  audioSettings.muted
+                    ? 'border-red-400/55 bg-[#121518]/88 text-red-300'
+                    : !audioUnlocked
+                      ? 'border-amber-400/70 bg-amber-500/18 text-amber-200'
+                      : 'border-white/14 bg-[#0b0d10]/88 text-emerald-300 hover:bg-white/12'
+                }`}
+                title={
+                  audioSettings.muted
+                    ? 'Unmute Audio'
+                    : !audioUnlocked
+                      ? 'Enable Audio'
+                      : 'Mute Audio'
+                }
+                aria-label={
+                  audioSettings.muted
+                    ? 'Unmute audio'
+                    : !audioUnlocked
+                      ? 'Enable audio'
+                      : 'Mute audio'
+                }
+              >
+                {audioSettings.muted ? (
+                  <VolumeX className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                ) : (
+                  <Volume2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                )}
+                <span className="hidden xl:inline">
+                  {audioSettings.muted ? 'Muted' : audioEffectivelyOff ? 'Enable Audio' : 'Sound'}
+                </span>
+              </button>
 
-          {import.meta.env.DEV && onToggleDevDiag && (
-            <button
-              type="button"
-              onClick={onToggleDevDiag}
-              className={`flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2 items-center justify-center border text-[10px] font-mono uppercase tracking-[0.08em] transition-colors cursor-pointer backdrop-blur-md ${
-                devDiagOpen
-                  ? 'border-amber-400/80 bg-amber-500/20 text-amber-200'
-                  : 'border-white/14 bg-[#0b0d10]/88 text-amber-300/85 hover:bg-white/12'
-              }`}
-              title="Toggle Dev Motion Diagnostics"
-              aria-label="Toggle dev motion diagnostics"
-            >
-              <span>Diag</span>
-            </button>
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
+                title="Pause / Resume (P)"
+                aria-label={sessionState.phase === 'paused' ? 'Resume simulation' : 'Pause simulation'}
+              >
+                {sessionState.phase === 'paused' ? (
+                  <Play className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                ) : (
+                  <Pause className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                )}
+                <span className="hidden md:inline">
+                  {sessionState.phase === 'paused' ? 'Resume' : 'Pause'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onReset}
+                className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
+                title="Reset Vehicle (R)"
+                aria-label="Reset vehicle"
+              >
+                <RotateCcw className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <span className="hidden md:inline">Reset</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onCycleCamera}
+                className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
+                title="Cycle Camera (C)"
+                aria-label="Cycle camera mode"
+              >
+                <Camera className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <span className="hidden lg:inline">{DRIVING_CAMERA_LABELS[cameraMode]}</span>
+              </button>
+
+              {onToggleFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:bg-white/12 transition-colors cursor-pointer backdrop-blur-md"
+                  title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setControlsOpen((o) => !o);
+                  setTelemetryOpen(false);
+                }}
+                className={`flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.1em] transition-colors cursor-pointer backdrop-blur-md ${
+                  controlsOpen
+                    ? 'border-amber-400/75 bg-[#0b0d10]/96 text-white'
+                    : 'border-white/14 bg-[#0b0d10]/88 text-zinc-200 hover:bg-white/12'
+                }`}
+                title="Driving Setup (Audio / Cluster / Controls)"
+                aria-label="Toggle driving setup"
+              >
+                <Settings2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <span className="hidden lg:inline">Setup</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTelemetryOpen((o) => !o);
+                  setControlsOpen(false);
+                }}
+                className={`flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border text-[10px] uppercase tracking-[0.1em] transition-colors cursor-pointer backdrop-blur-md ${
+                  telemetryOpen
+                    ? 'border-amber-400/75 bg-[#0b0d10]/96 text-white'
+                    : 'border-white/14 bg-[#0b0d10]/88 text-zinc-200 hover:bg-white/12'
+                }`}
+                title="Live Telemetry"
+                aria-label="Toggle telemetry panel"
+              >
+                <SlidersHorizontal className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <span className="hidden lg:inline">Telemetry</span>
+              </button>
+
+              {import.meta.env.DEV && onToggleDevDiag && (
+                <button
+                  type="button"
+                  onClick={onToggleDevDiag}
+                  className={`flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2 items-center justify-center border text-[10px] font-mono uppercase tracking-[0.08em] transition-colors cursor-pointer backdrop-blur-md ${
+                    devDiagOpen
+                      ? 'border-amber-400/80 bg-amber-500/20 text-amber-200'
+                      : 'border-white/14 bg-[#0b0d10]/88 text-amber-300/85 hover:bg-white/12'
+                  }`}
+                  title="Toggle Dev Motion Diagnostics"
+                  aria-label="Toggle dev motion diagnostics"
+                >
+                  <span>Diag</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onExit}
+                className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:border-red-400/55 hover:text-red-300 transition-colors cursor-pointer backdrop-blur-md"
+                title="Exit to Menu"
+                aria-label="Exit to menu"
+              >
+                <LogOut className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <span className="hidden md:inline">Exit</span>
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={onExit}
-            className="flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1 border border-white/14 bg-[#0b0d10]/88 text-[10px] uppercase tracking-[0.1em] text-zinc-200 hover:border-red-400/55 hover:text-red-300 transition-colors cursor-pointer backdrop-blur-md"
-            title="Exit to Menu"
-            aria-label="Exit to menu"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Exit</span>
-          </button>
         </div>
       </div>
 
@@ -403,13 +462,21 @@ export function DrivingHUD({
       </div>
 
       {/* Tabbed Driving Setup Drawer (Audio / Cluster / Controls) */}
-      {controlsOpen && (
+      {controlsOpen && !hudMinimal && (
         <DrivingControlSettingsPanel
           settings={drivingControls}
           audioSettings={audioSettings}
           dashboardSettings={dashboardSettings}
           speedUnit={speedUnit}
           audioUnlocked={audioUnlocked}
+          graphicsSettings={graphicsSettings}
+          isFullscreen={isFullscreen}
+          ignitionOn={snapshot?.telemetry?.ignitionOn ?? true}
+          onUpdateGraphicsQuality={onUpdateGraphicsQuality}
+          onToggleFullscreen={onToggleFullscreen}
+          onToggleIgnition={onToggleIgnition}
+          onShutdownEngine={onShutdownEngine}
+          onRefuel={onRefuel}
           onChange={onUpdateDrivingControls}
           onChangeAudio={onUpdateAudioSettings}
           onChangeDashboard={onUpdateDashboardSettings}
@@ -468,10 +535,190 @@ export function DrivingHUD({
             </span>
             <span className="text-zinc-500">Fuel Flow</span>
             <span className="text-right text-zinc-100">
-              {snapshot ? `${(snapshot.fuelFlowKgS * 1000).toFixed(2)} g/s` : '—'}
+              {snapshot
+                ? `${(snapshot.fuelFlowKgS * 1000).toFixed(2)} g/s${snapshot.telemetry?.fuelFlowLPerH !== undefined ? ` · ${snapshot.telemetry.fuelFlowLPerH.toFixed(1)} L/h` : ''}`
+                : '—'}
             </span>
-            <span className="text-zinc-500">Fuel Tank / Temp</span>
-            <span className="text-right text-zinc-500">Not modeled (N/A)</span>
+            <span className="text-zinc-500">Fuel Tank Level</span>
+            <span
+              className={`text-right ${
+                snapshot?.telemetry?.fuelEmpty
+                  ? 'text-red-400 font-semibold'
+                  : snapshot?.telemetry?.lowFuelWarning
+                    ? 'text-amber-300 font-semibold'
+                    : 'text-zinc-100'
+              }`}
+            >
+              {snapshot?.telemetry?.fuelLiters !== undefined &&
+              snapshot?.telemetry?.fuelCapacityLiters !== undefined
+                ? `${snapshot.telemetry.fuelLiters.toFixed(1)} / ${snapshot.telemetry.fuelCapacityLiters.toFixed(0)} L (${Math.round(snapshot.telemetry.fuelLevelPct ?? 0)}%)${snapshot.telemetry.fuelEmpty ? ' EMPTY' : snapshot.telemetry.lowFuelWarning ? ' LOW' : ''}`
+                : '—'}
+            </span>
+            {snapshot?.telemetry?.averageConsumptionLPer100Km !== undefined &&
+              snapshot.telemetry.averageConsumptionLPer100Km !== null && (
+              <>
+                <span className="text-zinc-500">Consump / Range</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.averageConsumptionLPer100Km.toFixed(1)} L/100km ·{' '}
+                  {Math.round(snapshot.telemetry.estimatedRangeKm ?? 0)} km
+                </span>
+              </>
+            )}
+            {snapshot?.telemetry && (
+              <>
+                <span className="text-zinc-500">Engine State</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.engineOperationState}
+                  {snapshot.telemetry.ignitionOn ? '' : ' (IGN OFF)'}
+                </span>
+                <span className="text-zinc-500">Coolant / Oil</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.coolantTempC.toFixed(0)}°C / {snapshot.telemetry.oilTempC.toFixed(0)}°C
+                </span>
+                {snapshot.telemetry.engineBlockTempC !== undefined &&
+                  snapshot.telemetry.radiatorTempC !== undefined && (
+                    <>
+                      <span className="text-zinc-500">Block / Rad</span>
+                      <span className="text-right text-zinc-100">
+                        {snapshot.telemetry.engineBlockTempC.toFixed(0)}°C / {snapshot.telemetry.radiatorTempC.toFixed(0)}°C
+                      </span>
+                    </>
+                  )}
+                {snapshot.telemetry.coolingStatus !== undefined && (
+                  <>
+                    <span className="text-zinc-500">Cooling</span>
+                    <span
+                      className={`text-right ${
+                        snapshot.telemetry.coolingStatus === 'BOILING' ||
+                        snapshot.telemetry.coolingStatus === 'OVERHEATING'
+                          ? 'text-red-400 font-semibold'
+                          : snapshot.telemetry.coolingStatus === 'LOW_COOLANT' ||
+                              snapshot.telemetry.coolingStatus === 'FAULT'
+                            ? 'text-amber-300 font-semibold'
+                            : 'text-zinc-100'
+                      }`}
+                    >
+                      {snapshot.telemetry.coolingStatus}
+                      {snapshot.telemetry.fanActive ? ' · FAN' : ''}
+                      {snapshot.telemetry.thermostatOpening !== undefined
+                        ? ` · T ${Math.round(snapshot.telemetry.thermostatOpening * 100)}%`
+                        : ''}
+                    </span>
+                  </>
+                )}
+                {snapshot.telemetry.coolantLevelL !== undefined &&
+                  snapshot.telemetry.coolantPressureKpa !== undefined && (
+                    <>
+                      <span className="text-zinc-500">Cool L / P / Q</span>
+                      <span className="text-right text-zinc-100">
+                        {snapshot.telemetry.coolantLevelL.toFixed(1)}L ·{' '}
+                        {snapshot.telemetry.coolantPressureKpa.toFixed(0)} kPa ·{' '}
+                        {(snapshot.telemetry.coolantFlowLPerMin ?? 0).toFixed(0)} L/m
+                      </span>
+                    </>
+                  )}
+                <span className="text-zinc-500">Oil P / Batt</span>
+                <span
+                  className={`text-right ${
+                    snapshot.telemetry.oilStarved ? 'text-red-400 font-semibold' : 'text-zinc-100'
+                  }`}
+                >
+                  {snapshot.telemetry.oilPressureKpa.toFixed(0)} kPa · {snapshot.telemetry.batteryVoltageV.toFixed(1)} V
+                  {snapshot.telemetry.oilStarved ? ' LOW' : ''}
+                </span>
+                {snapshot.telemetry.oilLevelL !== undefined &&
+                  snapshot.telemetry.oilViscosityCSt !== undefined && (
+                    <>
+                      <span className="text-zinc-500">Oil L / μ / Lube</span>
+                      <span className="text-right text-zinc-100">
+                        {snapshot.telemetry.oilLevelL.toFixed(2)}L ·{' '}
+                        {snapshot.telemetry.oilViscosityCSt.toFixed(1)} cSt ·{' '}
+                        {Math.round((snapshot.telemetry.lubricationEffectiveness ?? 1) * 100)}%
+                      </span>
+                    </>
+                  )}
+                <span className="text-zinc-500">Clutch T / Wear</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.clutchTempC.toFixed(0)}°C · {(snapshot.telemetry.clutchWear * 100).toFixed(1)}%
+                  {snapshot.telemetry.clutchOverheated ? ' HOT' : ''}
+                </span>
+                <span className="text-zinc-500">GBX / Diff</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.shiftPhase} · {snapshot.telemetry.differentialType.toUpperCase()}
+                </span>
+                {snapshot.telemetry.gearboxTempC !== undefined &&
+                  snapshot.telemetry.differentialTempC !== undefined && (
+                    <>
+                      <span className="text-zinc-500">GBX / Diff T</span>
+                      <span className="text-right text-zinc-100">
+                        {snapshot.telemetry.gearboxTempC.toFixed(0)}°C / {snapshot.telemetry.differentialTempC.toFixed(0)}°C
+                      </span>
+                    </>
+                  )}
+                <span className="text-zinc-500">Brk Disc F/R</span>
+                <span className="text-right text-zinc-100">
+                  {Math.max(snapshot.telemetry.brakeDiscTempC[0], snapshot.telemetry.brakeDiscTempC[1]).toFixed(0)}°C /{' '}
+                  {Math.max(snapshot.telemetry.brakeDiscTempC[2], snapshot.telemetry.brakeDiscTempC[3]).toFixed(0)}°C
+                  {snapshot.telemetry.brakeFluidBoiling ? ' BOIL' : ''}
+                </span>
+                {snapshot.telemetry.tyreTreadTempC !== undefined &&
+                  snapshot.telemetry.tyreCarcassTempC !== undefined && (
+                    <>
+                      <span className="text-zinc-500">Tyre Trd / Carc</span>
+                      <span className="text-right text-zinc-100">
+                        {Math.round(
+                          (snapshot.telemetry.tyreTreadTempC[0] +
+                            snapshot.telemetry.tyreTreadTempC[1] +
+                            snapshot.telemetry.tyreTreadTempC[2] +
+                            snapshot.telemetry.tyreTreadTempC[3]) /
+                            4,
+                        )}
+                        °C /{' '}
+                        {Math.round(
+                          (snapshot.telemetry.tyreCarcassTempC[0] +
+                            snapshot.telemetry.tyreCarcassTempC[1] +
+                            snapshot.telemetry.tyreCarcassTempC[2] +
+                            snapshot.telemetry.tyreCarcassTempC[3]) /
+                            4,
+                        )}
+                        °C
+                      </span>
+                    </>
+                  )}
+                {snapshot.telemetry.ambientTempC !== undefined &&
+                  snapshot.telemetry.radiatorAirflowMS !== undefined && (
+                    <>
+                      <span className="text-zinc-500">Amb / Air / Wet</span>
+                      <span className="text-right text-zinc-100">
+                        {snapshot.telemetry.ambientTempC.toFixed(0)}°C ·{' '}
+                        {snapshot.telemetry.radiatorAirflowMS.toFixed(1)} m/s ·{' '}
+                        {snapshot.telemetry.isWetSurface ? 'WET' : 'DRY'}
+                      </span>
+                    </>
+                  )}
+                <span className="text-zinc-500">Surface / μ</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.roadSurfaceId} ({snapshot.telemetry.roadSurfaceMu.toFixed(2)})
+                </span>
+                <span className="text-zinc-500">ABS / Line P</span>
+                <span className="text-right text-zinc-100">
+                  {!snapshot.telemetry.absEnabled
+                    ? 'OFF'
+                    : snapshot.telemetry.absActive
+                      ? 'ACTIVE'
+                      : 'READY'}{' '}
+                  · {snapshot.telemetry.brakeLinePressureBar.toFixed(0)} bar
+                </span>
+                <span className="text-zinc-500">Steer Torque</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.steeringAligningTorqueNm.toFixed(1)} N·m
+                </span>
+                <span className="text-zinc-500">ARB F / R</span>
+                <span className="text-right text-zinc-100">
+                  {snapshot.telemetry.frontArbTransferN.toFixed(0)} / {snapshot.telemetry.rearArbTransferN.toFixed(0)} N
+                </span>
+              </>
+            )}
             <span className="text-zinc-500">Audio Engine</span>
             <span className="text-right text-zinc-300">
               {audioSettings.muted ? 'Muted' : audioUnlocked ? 'Procedural Active' : 'Tap to Unlock'}
@@ -518,25 +765,41 @@ export function DrivingHUD({
                 Wheels (rad/s · slip · α° · comp)
               </div>
               <div className="space-y-1 tabular-nums">
-                {vehicle.wheels.map((w) => (
-                  <div
-                    key={w.corner}
-                    className="flex items-center justify-between border-b border-white/5 pb-1 text-[10px]"
-                  >
-                    <span className="flex items-center gap-1.5 font-medium text-zinc-100">
-                      <span
-                        className={`inline-block h-1.5 w-1.5 ${
-                          w.inContact ? 'bg-emerald-400' : 'bg-zinc-600'
-                        }`}
-                      />
-                      {w.corner}
-                    </span>
-                    <span className="text-zinc-300">
-                      {w.angularVelocityRadS.toFixed(1)} · {w.slipRatio.toFixed(2)} ·{' '}
-                      {radToDeg(w.slipAngleRad)}° · {(w.suspensionCompressionM * 1000).toFixed(0)}mm
-                    </span>
-                  </div>
-                ))}
+                {vehicle.wheels.map((w, i) => {
+                  const th = snapshot?.telemetry;
+                  return (
+                    <div
+                      key={w.corner}
+                      className="border-b border-white/5 pb-1 text-[10px]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 font-medium text-zinc-100">
+                          <span
+                            className={`inline-block h-1.5 w-1.5 ${
+                              w.inContact ? 'bg-emerald-400' : 'bg-zinc-600'
+                            }`}
+                          />
+                          {w.corner}
+                        </span>
+                        <span className="text-zinc-300">
+                          {w.angularVelocityRadS.toFixed(1)} · {w.slipRatio.toFixed(2)} ·{' '}
+                          {radToDeg(w.slipAngleRad)}° · {(w.suspensionCompressionM * 1000).toFixed(0)}mm
+                        </span>
+                      </div>
+                      {th && (
+                        <div className="mt-0.5 flex items-center justify-between pl-3 text-[9px] text-zinc-500">
+                          <span>
+                            {th.tyreTempC[i].toFixed(0)}°C · {th.tyrePressureBar[i].toFixed(2)} bar
+                            {th.tyrePunctured[i] ? ' FLAT' : ''}
+                          </span>
+                          <span>
+                            Brk {th.brakeDiscTempC[i].toFixed(0)}°C · {th.absPhases[i]}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

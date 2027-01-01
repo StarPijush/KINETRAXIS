@@ -228,6 +228,9 @@ export function createKx01VehicleConfig(options?: CreateKx01VehicleOptions): Veh
     bumpStopStartRatio: 0.80,
     bumpStopStiffnessNM: 120_000,
     bumpStopDampingNSM: 2_500,
+    layout: 'double_wishbone',
+    antiRollBarStiffnessNM: 18_000,
+    unsprungMassKg: 34,
   });
 
   // Rear corner m_s = 1280 * (1.285 / 2.47) / 2 = 332.96 kg
@@ -244,6 +247,9 @@ export function createKx01VehicleConfig(options?: CreateKx01VehicleOptions): Veh
     bumpStopStartRatio: 0.80,
     bumpStopStiffnessNM: 130_000,
     bumpStopDampingNSM: 2_700,
+    layout: 'multi_link',
+    antiRollBarStiffnessNM: 14_000,
+    unsprungMassKg: 36,
   });
 
   const cfg: VehicleConfig = {
@@ -341,6 +347,9 @@ export function createKx01VehicleConfig(options?: CreateKx01VehicleOptions): Veh
       speedSensitiveStartMS: 4.0,
       speedSensitiveHalfSpeedMS: 8.0,
       minSpeedSteerScale: 0.25,
+      steeringRatio: 14.5,
+      rackTravelMPerRad: 0.095,
+      casterTrailM: 0.028,
     },
     brakes: {
       maxTotalBrakeTorqueNm: 6_800,

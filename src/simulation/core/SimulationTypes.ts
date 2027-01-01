@@ -17,12 +17,47 @@ export type SimulationStatus =
 
 export type EngineOperatingStatus =
   | 'OFF'
+  | 'CRANKING'
   | 'STARTING'
   | 'IDLE'
   | 'RUNNING'
+  | 'STALLING'
   | 'STALLED'
+  | 'SHUTTING_DOWN'
+  | 'FAILED'
   | 'REV_LIMITED'
   | 'OVER_REV';
+
+/**
+ * Canonical Phase 6.0 8-state engine operation state machine exposed in telemetry.
+ * `engineStatus` keeps legacy `'STARTING'` / `'IDLE'` / `'REV_LIMITED'` / `'OVER_REV'`
+ * compatibility for existing tests and HUD components.
+ */
+export type EngineOperationState =
+  | 'OFF'
+  | 'CRANKING'
+  | 'STARTING'
+  | 'RUNNING'
+  | 'STALLING'
+  | 'STALLED'
+  | 'SHUTTING_DOWN'
+  | 'FAILED';
+
+export type DifferentialType = 'open' | 'lsd' | 'locked';
+export type ShiftMode = 'manual_interlock' | 'mechanical_realistic';
+export type ReverseLockoutType = 'electronic_lockout' | 'blocker_ring' | 'none';
+export type GearboxShiftPhase =
+  | 'ENGAGED'
+  | 'NEUTRAL_TRANSIT'
+  | 'SYNCHRONIZING'
+  | 'GRINDING'
+  | 'MISSED';
+export type GearboxShiftOutcome =
+  | 'ENGAGED'
+  | 'REJECTED'
+  | 'GRINDING'
+  | 'MISSED'
+  | 'DAMAGED';
 
 /**
  * Gear index convention:
@@ -63,7 +98,25 @@ export interface ClutchRuntimeState {
   slipRadS: number;
   transmittedTorqueNm: number;
   maxCapacityTorqueNm: number;
-  /** Explicit provenance: simplified kinematic/torque coupling model (no thermal disc dynamics). */
+  /** Instantaneous slip energy dissipation rate |τ_c * ω_slip| (W). */
+  slipPowerW?: number;
+  /** Pedal travel midpoint of the clutch friction bite zone [0..1]. */
+  bitePointPedal?: number;
+  /** Friction-disc surface temperature (°C). */
+  clutchTempC?: number;
+  /** Normalized clutch disc wear [0..1] (0 = new, 1 = worn out). */
+  clutchWear?: number;
+  /** Torque capacity multiplier from thermal fade [0.15..1]. */
+  thermalCapacityFactor?: number;
+  /** Torque capacity multiplier from disc wear [0.08..1]. */
+  wearCapacityFactor?: number;
+  /** Torque capacity multiplier from structural/mechanical damage [0..1]. */
+  damageCapacityFactor?: number;
+  /** True when clutch temperature exceeds fade onset threshold. */
+  overheated?: boolean;
+  /** True when clutch disc has worn out / failed. */
+  failed?: boolean;
+  /** Explicit provenance: continuous bite-point viscous/Coulomb coupling with lumped thermal fade & wear. */
   modelNote: string;
 }
 
@@ -71,6 +124,7 @@ export type ShiftRejectionReason =
   | 'CLUTCH_NOT_DISENGAGED'
   | 'REVERSE_SPEED_TOO_HIGH'
   | 'DIRECTION_CHANGE_SPEED_TOO_HIGH'
+  | 'SYNCHRO_LOCKOUT'
   | 'INVALID_GEAR';
 
 export interface ShiftRejectionInfo {
@@ -88,6 +142,11 @@ export type StarterFailureReason =
   | 'CRITICAL_FAULT'
   | 'ALREADY_RUNNING'
   | 'CLUTCH_RELEASED_DURING_START'
+  | 'IGNITION_OFF'
+  | 'BATTERY_DEAD'
+  | 'STARTER_FAILED'
+  | 'ENGINE_FAILED'
+  | 'FUEL_EMPTY'
   | 'TIMEOUT';
 
 export type StarterFeedbackStatus =
@@ -115,6 +174,19 @@ export interface GearboxRuntimeState {
   outputTorqueNm: number;
   torqueLimitExceeded: boolean;
   lastShiftRejection?: ShiftRejectionInfo | null;
+  // Phase 6.0 synchro / grinding / missed-shift / reverse-abuse state
+  shiftPhase?: GearboxShiftPhase;
+  pendingGear?: GearIndex | null;
+  synchroProgress?: number;
+  synchroTimerS?: number;
+  synchroWear?: number;
+  grindCount?: number;
+  grindIntensity?: number;
+  missedShiftCount?: number;
+  reverseAbuseCount?: number;
+  lastReverseAbuseLoadNm?: number;
+  shiftTorqueInterrupted?: boolean;
+  lastShiftOutcome?: GearboxShiftOutcome;
 }
 
 export interface DifferentialRuntimeState {
@@ -128,6 +200,14 @@ export interface DifferentialRuntimeState {
   drivenWheelCount: 2 | 4;
   perWheelTorqueNm: number;
   torqueLimitExceeded: boolean;
+  // Phase 6.0 differential architecture & torque split telemetry
+  differentialType?: DifferentialType;
+  leftWheelTorqueNm?: number;
+  rightWheelTorqueNm?: number;
+  wheelSpeedDiffRadS?: number;
+  lockingTorqueNm?: number;
+  backlashAngleRad?: number;
+  windupTorqueNm?: number;
 }
 
 export interface EngineRuntimeState {
@@ -149,6 +229,21 @@ export interface EngineRuntimeState {
   starterActive: boolean;
   starterElapsedS: number;
   starterLastFeedback?: StarterFeedbackInfo | null;
+  // Phase 6.0 extended engine state machine & electrical/mechanical condition
+  operationState?: EngineOperationState;
+  ignitionOn?: boolean;
+  batteryCharge?: number; // [0..1]
+  batteryVoltageV?: number; // ~12.6 V nominal, dips under cranking
+  starterHealth?: number; // [0..1]
+  crankAttempts?: number;
+  overRevDamageAccum?: number; // [0..1], >= 1 triggers FAILED
+  shuttingDown?: boolean;
+  oilPressureKpa?: number;
+  failureReason?: string | null;
+  /** Elapsed time (s) spent continuously below hard-stall RPM while throttle is applied. */
+  hardStallTimerS?: number;
+  /** False when the fuel tank is exhausted (cuts combustion & prevents engine firing). */
+  fuelAvailable?: boolean;
 }
 
 export interface ControlInputsState {
@@ -158,6 +253,7 @@ export interface ControlInputsState {
   handbrake: number; // 0..1
   steer: number; // -1 (full right) .. +1 (full left)
   requestedGear: GearIndex;
+  ignitionOn?: boolean;
 }
 
 export interface SimulationErrorPayload {

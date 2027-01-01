@@ -32,6 +32,29 @@ export function validateStructuralMaterial(material: StructuralMaterial): Struct
   if (!Number.isFinite(material.failureStrain) || material.failureStrain <= 0 || material.failureStrain > 1) {
     throw new RangeError(`StructuralMaterial(${material.id}).failureStrain must be finite in (0, 1].`);
   }
+  if (material.yieldTensilePa !== undefined && (!Number.isFinite(material.yieldTensilePa) || material.yieldTensilePa <= 0)) {
+    throw new RangeError(`StructuralMaterial(${material.id}).yieldTensilePa must be finite and > 0.`);
+  }
+  if (
+    material.yieldCompressivePa !== undefined &&
+    (!Number.isFinite(material.yieldCompressivePa) || material.yieldCompressivePa <= 0)
+  ) {
+    throw new RangeError(`StructuralMaterial(${material.id}).yieldCompressivePa must be finite and > 0.`);
+  }
+  if (
+    material.sectionBucklingFactor !== undefined &&
+    (!Number.isFinite(material.sectionBucklingFactor) ||
+      material.sectionBucklingFactor <= 0 ||
+      material.sectionBucklingFactor > 1)
+  ) {
+    throw new RangeError(`StructuralMaterial(${material.id}).sectionBucklingFactor must be finite in (0, 1].`);
+  }
+  if (
+    material.hardeningRatio !== undefined &&
+    (!Number.isFinite(material.hardeningRatio) || material.hardeningRatio < 0 || material.hardeningRatio >= 1)
+  ) {
+    throw new RangeError(`StructuralMaterial(${material.id}).hardeningRatio must be finite in [0, 1).`);
+  }
   if (!VALID_PROVENANCE.has(material.provenance)) {
     throw new RangeError(`StructuralMaterial(${material.id}).provenance '${material.provenance}' is invalid.`);
   }
@@ -51,8 +74,12 @@ export const DEFAULT_STRUCTURAL_MATERIALS: Readonly<Record<string, StructuralMat
       densityKgM3: 7850,
       tensileStrengthPa: 400e6,
       compressiveStrengthPa: 250e6,
+      yieldTensilePa: 250e6,
+      yieldCompressivePa: 210e6,
+      sectionBucklingFactor: 0.70,
       dampingRatio: 0.08,
       failureStrain: 0.20,
+      hardeningRatio: 0.12,
       provenance: 'REFERENCE_VALUE',
       provenanceNote: 'Typical handbook textbook values for generic low-carbon mild steel; not certified for KX-01.',
     }),
@@ -65,8 +92,12 @@ export const DEFAULT_STRUCTURAL_MATERIALS: Readonly<Record<string, StructuralMat
       densityKgM3: 7850,
       tensileStrengthPa: 550e6,
       compressiveStrengthPa: 380e6,
+      yieldTensilePa: 380e6,
+      yieldCompressivePa: 310e6,
+      sectionBucklingFactor: 0.65,
       dampingRatio: 0.07,
       failureStrain: 0.14,
+      hardeningRatio: 0.15,
       provenance: 'ESTIMATED',
       provenanceNote: 'Representative estimated properties for high-strength low-alloy automotive structural steel.',
     }),
@@ -79,8 +110,12 @@ export const DEFAULT_STRUCTURAL_MATERIALS: Readonly<Record<string, StructuralMat
       densityKgM3: 2700,
       tensileStrengthPa: 310e6,
       compressiveStrengthPa: 276e6,
+      yieldTensilePa: 276e6,
+      yieldCompressivePa: 245e6,
+      sectionBucklingFactor: 0.60,
       dampingRatio: 0.09,
       failureStrain: 0.12,
+      hardeningRatio: 0.10,
       provenance: 'REFERENCE_VALUE',
       provenanceNote: 'Typical handbook reference properties for 6061-T6 alloy; not supplier-certified.',
     }),
@@ -88,15 +123,20 @@ export const DEFAULT_STRUCTURAL_MATERIALS: Readonly<Record<string, StructuralMat
   chassis_spaceframe_proto: Object.freeze(
     validateStructuralMaterial({
       id: 'chassis_spaceframe_proto',
-      name: 'KX-01 Prototype Spaceframe Estimate',
+      name: 'KX-01 Prototype Spaceframe Steel (Single Authoritative Source)',
       youngsModulusPa: 185e9,
       densityKgM3: 7800,
-      tensileStrengthPa: 500e6,
+      tensileStrengthPa: 460e6,
       compressiveStrengthPa: 340e6,
+      yieldTensilePa: 280e6,
+      yieldCompressivePa: 220e6,
+      sectionBucklingFactor: 0.50,
       dampingRatio: 0.12,
-      failureStrain: 0.15,
+      failureStrain: 0.20,
+      hardeningRatio: 0.15,
       provenance: 'PLACEHOLDER',
-      provenanceNote: 'Prototype simulation tuning material for Phase 5.2 structural chassis tests only.',
+      provenanceNote:
+        'Single authoritative prototype material for KX-01 spaceframe beams. Effective member limits derive as yield * area * sectionBucklingFactor (0.50 knockdown for welded hollow-tube HAZ/joint/local buckling in 1D truss). NOT certified crash data or 3D FEA.',
     }),
   ),
 });

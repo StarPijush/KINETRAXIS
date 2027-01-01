@@ -45,6 +45,7 @@ export class RigidBodyIntegrator {
     forceWorldN: Vec3,
     torqueWorldNm: Vec3,
     dtS: number,
+    effectiveMassKg?: number,
   ): { sanitized: boolean } {
     if (!Number.isFinite(dtS) || dtS <= 0) {
       return { sanitized: false };
@@ -64,10 +65,14 @@ export class RigidBodyIntegrator {
     // Ensure world-space inertia reflects current orientation before computing α
     updateWorldInertiaTensors(body, this.scratchRot);
 
-    // 1. Linear acceleration: a = F / m
-    const ax = fx * body.inverseMassKg;
-    const ay = fy * body.inverseMassKg;
-    const az = fz * body.inverseMassKg;
+    // 1. Linear acceleration: a = F / m_eff (without mutating baseline body.massKg)
+    const invMass =
+      effectiveMassKg !== undefined && Number.isFinite(effectiveMassKg) && effectiveMassKg > 0
+        ? 1 / effectiveMassKg
+        : body.inverseMassKg;
+    const ax = fx * invMass;
+    const ay = fy * invMass;
+    const az = fz * invMass;
     setVec3(body.linearAccelerationWorldMS2, ax, ay, az);
 
     // 2. Angular acceleration: α = I_w^-1 * (τ - ω × (I_w * ω))

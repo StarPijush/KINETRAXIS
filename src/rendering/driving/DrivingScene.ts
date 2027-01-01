@@ -19,6 +19,18 @@ import {
   SnapshotInterpolator,
   type InterpolatedVehiclePose,
 } from './SnapshotInterpolator';
+import {
+  EnvironmentPipeline,
+  type EnvironmentPipelineStats,
+} from '../environment/EnvironmentPipeline';
+import type { EnvironmentMood } from '../environment/AtmosphereSystem';
+import type { WeatherPrecipitation } from '../environment/ParticleEffectsSystem';
+import type {
+  VisualValidationPreset,
+  VisualValidationPresetId,
+} from '../environment/VisualValidationScenes';
+import { mapThermalVfxForQuality } from './ThermalVfxAdapter';
+import type { QualityTier } from '../../data/settings';
 
 /**
  * Owns the Babylon.js scene for the KXPG-01 proving ground driving environment.
@@ -27,12 +39,16 @@ import {
 export class DrivingScene {
   public readonly scene: Scene;
   private readonly ground: ProvingGroundBuildResult;
+  private readonly environment: EnvironmentPipeline;
   private readonly vehicleAdapter: DrivingVehicleAdapter;
   private readonly cameraController: DrivingCameraController;
   private readonly interpolator = new SnapshotInterpolator();
   private readonly shadowGenerator: ShadowGenerator | null = null;
   private readonly sunLight: DirectionalLight;
+  private readonly hemiLight: HemisphericLight;
+  private readonly scratchForward = new Vector3(0, 0, 1);
 
+  private currentQuality: QualityTier;
   private paused = false;
   private lastPose: Readonly<InterpolatedVehiclePose> | null = null;
 
@@ -44,7 +60,8 @@ export class DrivingScene {
     paintHex = '#c9432a',
   ) {
     this.scene = new Scene(engine);
-    // Restrained overcast daylight proving ground sky
+    this.currentQuality = graphics.overallQuality;
+    // Restrained overcast daylight proving ground sky (overridden by AtmosphereSystem)
     this.scene.clearColor = new Color4(0.67, 0.72, 0.78, 1.0);
     this.scene.ambientColor = new Color3(0.28, 0.3, 0.33);
     this.scene.fogMode = Scene.FOGMODE_EXP2;
@@ -52,10 +69,10 @@ export class DrivingScene {
     this.scene.fogDensity = 0.0022;
 
     // Sky/ground fill light
-    const hemi = new HemisphericLight('kxpg_hemi_light', new Vector3(0, 1, 0), this.scene);
-    hemi.intensity = 0.82;
-    hemi.diffuse = new Color3(0.95, 0.96, 0.98);
-    hemi.groundColor = new Color3(0.32, 0.33, 0.35);
+    this.hemiLight = new HemisphericLight('kxpg_hemi_light', new Vector3(0, 1, 0), this.scene);
+    this.hemiLight.intensity = 0.82;
+    this.hemiLight.diffuse = new Color3(0.95, 0.96, 0.98);
+    this.hemiLight.groundColor = new Color3(0.32, 0.33, 0.35);
 
     // Key sun light (slightly angled for crisp vehicle silhouette shadows)
     this.sunLight = new DirectionalLight(
@@ -67,7 +84,19 @@ export class DrivingScene {
     this.sunLight.intensity = 1.45;
     this.sunLight.diffuse = new Color3(1.0, 0.97, 0.92);
 
-    this.ground = buildProvingGround(this.scene);
+    // Phase 6.3 Unified Environment Pipeline (PBR library, eroded mountains, forest, water, sky, particles)
+    this.environment = new EnvironmentPipeline(
+      this.scene,
+      this.sunLight,
+      this.hemiLight,
+      graphics.overallQuality,
+      'daylight',
+    );
+    this.ground = buildProvingGround(
+      this.scene,
+      graphics.overallQuality,
+      this.environment.materials,
+    );
     this.vehicleAdapter = new DrivingVehicleAdapter(this.scene, vehicleConfig, paintHex);
     this.cameraController = new DrivingCameraController(this.scene, canvas);
     this.scene.activeCamera = this.cameraController.camera;
@@ -87,9 +116,80 @@ export class DrivingScene {
       }
     }
 
+    this.applyGraphicsSettings(graphics);
+
     // Place camera cleanly at start bay before first snapshot arrives
     this.cameraController.camera.position.set(0, 2.15, -6.4);
     this.cameraController.camera.setTarget(new Vector3(0, 0.58, 4.5));
+  }
+
+  public applyGraphicsSettings(graphics: GraphicsSettings): void {
+    this.currentQuality = graphics.overallQuality;
+    this.ground.setTerrainQuality(graphics.overallQuality);
+    this.environment.setQuality(graphics.overallQuality);
+    this.vehicleAdapter.setLightingState({
+      qualityAllowSpotLight: graphics.overallQuality !== 'low',
+    });
+    const engine = this.scene.getEngine();
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const maxDpr =
+      graphics.overallQuality === 'low'
+        ? 1.0
+        : graphics.overallQuality === 'medium'
+          ? 1.5
+          : graphics.overallQuality === 'high'
+            ? 2.0
+            : 3.0;
+    const clampedDpr = Math.min(dpr, maxDpr);
+    const scale = Math.max(0.5, Math.min(1.5, graphics.resolutionScale || 1.0));
+    const qualityScale =
+      graphics.overallQuality === 'low'
+        ? Math.min(scale, 0.75)
+        : graphics.overallQuality === 'medium'
+          ? Math.min(scale, 0.9)
+          : scale;
+    const effectiveRatio = Math.max(0.5, clampedDpr * qualityScale);
+    engine.setHardwareScalingLevel(1 / effectiveRatio);
+
+    this.sunLight.shadowEnabled = graphics.shadowQuality !== 'low' && graphics.overallQuality !== 'low';
+    if (this.shadowGenerator) {
+      this.shadowGenerator.useBlurExponentialShadowMap =
+        graphics.shadowQuality !== 'low' && graphics.overallQuality !== 'low';
+      this.shadowGenerator.blurKernel = graphics.shadowQuality === 'ultra' ? 16 : graphics.shadowQuality === 'high' ? 12 : 6;
+    }
+  }
+
+  public applyMood(mood: EnvironmentMood): void {
+    this.environment.applyMood(mood);
+    const profile = this.environment.atmosphere.getMoodProfile();
+    this.vehicleAdapter.setLightingState({
+      headlightsOn: profile.headlightsRecommended,
+      highBeamsOn: mood === 'night',
+      qualityAllowSpotLight: this.currentQuality !== 'low',
+    });
+  }
+
+  public applyWeather(weather: WeatherPrecipitation): void {
+    this.environment.particles.setWeather(weather);
+  }
+
+  public applyVisualPreset(presetId: VisualValidationPresetId): VisualValidationPreset {
+    const preset = this.environment.applyPreset(presetId);
+    this.vehicleAdapter.setLightingState({
+      headlightsOn: preset.headlightsOn,
+      highBeamsOn: preset.highBeamsOn,
+      hazardsOn: preset.hazardLightsOn,
+      qualityAllowSpotLight: this.currentQuality !== 'low',
+    });
+    return preset;
+  }
+
+  public getEnvironmentStats(): EnvironmentPipelineStats {
+    return this.environment.getStats();
+  }
+
+  public getOpenWorldRoads() {
+    return this.environment.openWorld?.world.roads ?? null;
   }
 
   public onSnapshot(snapshot: SimulationSnapshot, receivedAtMs: number): void {
@@ -180,6 +280,52 @@ export class DrivingScene {
       const cz = this.vehicleAdapter.chassisRoot.position.z;
       this.sunLight.position.set(cx + 28, 48, cz + 24);
       this.ground.updateRoad(cz);
+
+      // One-way simulation-driven thermal glow, smoke & surface particle updates
+      const snap = this.interpolator.getLatestSnapshot();
+      const vfx = mapThermalVfxForQuality(snap?.telemetry?.thermalVfx, this.currentQuality);
+      this.vehicleAdapter.setThermalGlow(vfx.brakeDiscGlow);
+
+      this.scratchForward.set(0, 0, 1);
+      this.scratchForward.rotateByQuaternionToRef(
+        this.vehicleAdapter.chassisRoot.rotationQuaternion!,
+        this.scratchForward,
+      );
+      this.environment.update(
+        dtSeconds,
+        {
+          dtSeconds,
+          chassisWorldPos: this.vehicleAdapter.chassisRoot.position,
+          chassisForwardDir: this.scratchForward,
+          wheelWorldPositions: [
+            this.vehicleAdapter.getWheelWorldPosition(0),
+            this.vehicleAdapter.getWheelWorldPosition(1),
+            this.vehicleAdapter.getWheelWorldPosition(2),
+            this.vehicleAdapter.getWheelWorldPosition(3),
+          ],
+          wheelSlips: [
+            Math.max(Math.abs(pose.wheels[0].slipRatio), Math.abs(pose.wheels[0].slipAngleRad)),
+            Math.max(Math.abs(pose.wheels[1].slipRatio), Math.abs(pose.wheels[1].slipAngleRad)),
+            Math.max(Math.abs(pose.wheels[2].slipRatio), Math.abs(pose.wheels[2].slipAngleRad)),
+            Math.max(Math.abs(pose.wheels[3].slipRatio), Math.abs(pose.wheels[3].slipAngleRad)),
+          ],
+          wheelInContact: [
+            pose.wheels[0].inContact,
+            pose.wheels[1].inContact,
+            pose.wheels[2].inContact,
+            pose.wheels[3].inContact,
+          ],
+          vehicleSpeedMS: pose.totalSpeedMS,
+          engineRunning: snap?.engineStatus === 'RUNNING' || snap?.engineStatus === 'IDLE' || snap?.engineStatus === 'REV_LIMITED' || snap?.engineStatus === 'OVER_REV',
+          throttle: pose.throttle,
+          roadSurfaceId: snap?.telemetry?.roadSurfaceId ?? 'dry_asphalt',
+          thermalVfx: vfx,
+        },
+        -pose.linearVelocityWorldMS.y,
+        pose.linearVelocityWorldMS.x,
+      );
+    } else {
+      this.environment.update(dtSeconds);
     }
   }
 
@@ -188,6 +334,7 @@ export class DrivingScene {
     this.cameraController.dispose();
     this.vehicleAdapter.dispose();
     this.ground.dispose();
+    this.environment.dispose();
     this.scene.dispose();
   }
 }

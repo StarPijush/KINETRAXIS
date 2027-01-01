@@ -35,6 +35,7 @@ import { evaluateStructuralStability } from './StructuralValidation';
 import {
   compileTorsionConstraints,
   createTorsionPassState,
+  measureTwistRad,
   solveTorsionConstraintsIteration,
   updateTorsionMetrics,
   type CompiledTorsionConstraint,
@@ -82,8 +83,12 @@ export class StructuralSolver {
 
   private tickCount = 0;
   private externalWorkJ = 0;
+  private axialDampingEnergyLossJ = 0;
+  private bendingDampingEnergyLossJ = 0;
+  private torsionalDampingEnergyLossJ = 0;
   private dampingEnergyLossJ = 0;
   private plasticWorkJ = 0;
+  private fractureEnergyJ = 0;
   private initialTotalEnergyJ = 0;
   private totalNearZeroGuards = 0;
   private totalNonFiniteGuards = 0;
@@ -128,8 +133,12 @@ export class StructuralSolver {
   /** Re-baselines reference initial energy (call after manually setting initial deformation/velocity). */
   public rebaselineEnergy(): void {
     this.externalWorkJ = 0;
+    this.axialDampingEnergyLossJ = 0;
+    this.bendingDampingEnergyLossJ = 0;
+    this.torsionalDampingEnergyLossJ = 0;
     this.dampingEnergyLossJ = 0;
     this.plasticWorkJ = 0;
+    this.fractureEnergyJ = 0;
     updateBendingMetrics(this.graph, this.bendingConstraints, this.bendingState, this.config.minBeamLengthM);
     updateTorsionMetrics(this.graph, this.torsionConstraints, this.torsionState);
     const snap = computeInstantaneousEnergy(
@@ -141,8 +150,17 @@ export class StructuralSolver {
       this.bendingState.potentialEnergyJ,
       this.torsionState.potentialEnergyJ,
       0,
+      {
+        axialDampingEnergyLossJ: 0,
+        bendingDampingEnergyLossJ: 0,
+        torsionalDampingEnergyLossJ: 0,
+        fractureEnergyJ: 0,
+      },
     );
     this.initialTotalEnergyJ = snap.totalMechanicalEnergyJ;
+    if (this.diagnostics) {
+      this.diagnostics.energy = { ...snap };
+    }
   }
 
   public addNodeForce(idOrIndex: string | number, forceWorldN: Vec3): void {
@@ -385,8 +403,64 @@ export class StructuralSolver {
         if (len < this.config.minBeamLengthM) continue;
         const invLen = 1 / len;
         const vAxial = ((vel[oB] - vel[oA]) * dx + (vel[oB + 1] - vel[oA + 1]) * dy + (vel[oB + 2] - vel[oA + 2]) * dz) * invLen;
-        this.dampingEnergyLossJ += c * vAxial * vAxial * dtSub;
+        this.axialDampingEnergyLossJ += c * vAxial * vAxial * dtSub;
       }
+
+      // Bending damping energy loss (matches BendingConstraintSolver exact constraint axes)
+      for (let i = 0; i < this.bendingConstraints.length; i += 1) {
+        const bc = this.bendingConstraints[i];
+        if (bc.dampingNSM <= 0) continue;
+        const oA = bc.idxA * 3;
+        const oP = bc.idxPivot * 3;
+        const oB = bc.idxB * 3;
+        if (bc.isStraightMode) {
+          const chx = pos[oB] - pos[oA];
+          const chy = pos[oB + 1] - pos[oA + 1];
+          const chz = pos[oB + 2] - pos[oA + 2];
+          const chLen = Math.sqrt(chx * chx + chy * chy + chz * chz);
+          if (chLen < this.config.minBeamLengthM) continue;
+          const invCh = 1 / chLen;
+          const cx = chx * invCh;
+          const cy = chy * invCh;
+          const cz = chz * invCh;
+          const t = bc.pivotFractionT;
+          const oneMinusT = 1 - t;
+          const evx = oneMinusT * vel[oA] + t * vel[oB] - vel[oP];
+          const evy = oneMinusT * vel[oA + 1] + t * vel[oB + 1] - vel[oP + 1];
+          const evz = oneMinusT * vel[oA + 2] + t * vel[oB + 2] - vel[oP + 2];
+          const evDotC = evx * cx + evy * cy + evz * cz;
+          const pvx = evx - evDotC * cx;
+          const pvy = evy - evDotC * cy;
+          const pvz = evz - evDotC * cz;
+          this.bendingDampingEnergyLossJ += bc.dampingNSM * (pvx * pvx + pvy * pvy + pvz * pvz) * dtSub;
+        } else {
+          const dx = pos[oB] - pos[oA];
+          const dy = pos[oB + 1] - pos[oA + 1];
+          const dz = pos[oB + 2] - pos[oA + 2];
+          const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (len < this.config.minBeamLengthM) continue;
+          const invLen = 1 / len;
+          const vChord = ((vel[oB] - vel[oA]) * dx + (vel[oB + 1] - vel[oA + 1]) * dy + (vel[oB + 2] - vel[oA + 2]) * dz) * invLen;
+          this.bendingDampingEnergyLossJ += bc.dampingNSM * vChord * vChord * dtSub;
+        }
+      }
+
+      // Torsional damping energy loss (matches TorsionalConstraintSolver twist-rate axis)
+      for (let i = 0; i < this.torsionConstraints.length; i += 1) {
+        const tc = this.torsionConstraints[i];
+        if (tc.dampingNmSPerRad <= 0) continue;
+        const mCur = measureTwistRad(pos, tc.idxFL, tc.idxFR, tc.idxRL, tc.idxRR);
+        const mPrev = measureTwistRad(prevPos, tc.idxFL, tc.idxFR, tc.idxRL, tc.idxRR);
+        if (!mCur.valid || !mPrev.valid) continue;
+        let dPhi = mCur.twistRad - mPrev.twistRad;
+        if (dPhi > Math.PI) dPhi -= Math.PI * 2;
+        if (dPhi < -Math.PI) dPhi += Math.PI * 2;
+        const omegaTwist = dPhi * invDtSub;
+        this.torsionalDampingEnergyLossJ += tc.dampingNmSPerRad * omegaTwist * omegaTwist * dtSub;
+      }
+
+      this.dampingEnergyLossJ =
+        this.axialDampingEnergyLossJ + this.bendingDampingEnergyLossJ + this.torsionalDampingEnergyLossJ;
       if (this.enableTimingDiagnostics) nodeUpdateTimeMs += structuralNowMs() - tPostStart;
     }
 
@@ -476,6 +550,7 @@ export class StructuralSolver {
       this.config.enablePlasticity,
     );
     this.plasticWorkJ += beamSummary.newPlasticWorkJ;
+    this.fractureEnergyJ += beamSummary.newFractureEnergyJ;
     const pfTime = this.enableTimingDiagnostics ? structuralNowMs() - tPF : 0;
 
     let fracTime = fractureUpdateTimeMs;
@@ -532,6 +607,12 @@ export class StructuralSolver {
       this.bendingState.potentialEnergyJ,
       this.torsionState.potentialEnergyJ,
       this.plasticWorkJ,
+      {
+        axialDampingEnergyLossJ: this.axialDampingEnergyLossJ,
+        bendingDampingEnergyLossJ: this.bendingDampingEnergyLossJ,
+        torsionalDampingEnergyLossJ: this.torsionalDampingEnergyLossJ,
+        fractureEnergyJ: this.fractureEnergyJ,
+      },
     );
 
     this.diagnostics = {

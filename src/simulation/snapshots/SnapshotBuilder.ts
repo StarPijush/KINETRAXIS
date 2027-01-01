@@ -1,8 +1,11 @@
 import type { PowertrainSimulationState } from '../core/SimulationState';
 import type { SimulationStatus } from '../core/SimulationTypes';
 import type { SimulationDiagnosticsReport } from '../diagnostics/SimulationDiagnostics';
+import type { DamageSnapshot } from '../damage/DamageTypes';
+import type { StructuralSnapshot } from '../structural/StructuralTypes';
 import type { VehicleSimulationState } from '../vehicle/VehicleState';
 import type {
+  DrivingTelemetrySnapshot,
   SimulationSnapshot,
   SnapshotQuat,
   SnapshotVec3,
@@ -90,6 +93,9 @@ export function buildSimulationSnapshot(params: {
   maxWarnings: number;
   vehicleId?: string;
   vehicleState?: VehicleSimulationState;
+  structuralSnapshot?: StructuralSnapshot;
+  damageSnapshot?: DamageSnapshot;
+  telemetry?: DrivingTelemetrySnapshot;
 }): SimulationSnapshot {
   const {
     tick,
@@ -100,6 +106,9 @@ export function buildSimulationSnapshot(params: {
     maxWarnings,
     vehicleId,
     vehicleState,
+    structuralSnapshot,
+    damageSnapshot,
+    telemetry,
   } = params;
 
   const wheels: WheelSnapshot[] = state.wheels.map((w) =>
@@ -164,5 +173,8 @@ export function buildSimulationSnapshot(params: {
     starterLastFeedback,
     diagnostics: Object.freeze({ ...diagnostics }),
     ...(vehicle ? { vehicle } : {}),
+    ...(structuralSnapshot ? { structural: structuralSnapshot } : {}),
+    ...(damageSnapshot ? { damage: damageSnapshot } : {}),
+    ...(telemetry ? { telemetry: Object.freeze({ ...telemetry }) } : {}),
   });
 }

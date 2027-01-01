@@ -106,4 +106,7 @@ export * from './damage/DamageManager';
 export * from './damage/DamagePropagation';
 export * from './damage/VehicleDamageSystem';
 
-
+export * from './thermal/ThermalEnvironment';
+export * from './thermal/ThermalVfxState';
+export * from './thermal/VehicleThermalTypes';
+export * from './thermal/VehicleThermalSystem';

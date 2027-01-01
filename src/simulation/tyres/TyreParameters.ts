@@ -1,5 +1,7 @@
 import type { Vec3 } from '../dynamics/CoordinateTransforms';
 
+export type TyreCompound = 'soft' | 'medium' | 'hard' | 'all_season' | 'winter';
+
 export interface TyreParameters {
   readonly id: string;
   readonly label: string;
@@ -25,6 +27,15 @@ export interface TyreParameters {
   readonly lowSpeedFloorMS: number;
   /** Maximum clamped slip ratio magnitude (prevents unbounded numerical values). */
   readonly maxSlipRatio: number;
+  /** Optional Phase 6.0 carcass & compound parameters. */
+  readonly widthMm?: number;
+  readonly aspectRatio?: number;
+  readonly rimDiameterIn?: number;
+  readonly nominalPressureBar?: number;
+  readonly compound?: TyreCompound;
+  readonly optimalTempC?: number;
+  readonly tempWindowC?: number;
+  readonly relaxationLengthM?: number;
 }
 
 const TYRE_CATALOG: Record<string, TyreParameters> = {
@@ -42,6 +53,14 @@ const TYRE_CATALOG: Record<string, TyreParameters> = {
     rollingResistanceCoeff: 0.012,
     lowSpeedFloorMS: 1.5,
     maxSlipRatio: 2.0,
+    widthMm: 225,
+    aspectRatio: 45,
+    rimDiameterIn: 17,
+    nominalPressureBar: 2.3,
+    compound: 'medium',
+    optimalTempC: 82,
+    tempWindowC: 65,
+    relaxationLengthM: 0.32,
   }),
   kx01_touring_all_season: Object.freeze({
     id: 'kx01_touring_all_season',
@@ -57,6 +76,14 @@ const TYRE_CATALOG: Record<string, TyreParameters> = {
     rollingResistanceCoeff: 0.014,
     lowSpeedFloorMS: 1.1,
     maxSlipRatio: 2.0,
+    widthMm: 215,
+    aspectRatio: 50,
+    rimDiameterIn: 17,
+    nominalPressureBar: 2.2,
+    compound: 'all_season',
+    optimalTempC: 65,
+    tempWindowC: 75,
+    relaxationLengthM: 0.38,
   }),
 };
 
@@ -87,4 +114,23 @@ export interface TyreState {
   combinedLimitApplied: boolean;
   /** World-space tyre force vector applied at the contact patch (N). */
   forceWorldN: Vec3;
+  // Phase 6.0 tyre slip power, aquaplaning, camber & state telemetry
+  slipPowerW?: number;
+  aquaplaningFactor?: number;
+  camberAngleRad?: number;
+  toeAngleRad?: number;
+  temperatureC?: number;
+  wear?: number;
+  pressureBar?: number;
+  punctured?: boolean;
+  // Phase 6.2 tyre relaxation-length transient state
+  targetSlipRatio?: number;
+  targetSlipAngleRad?: number;
+  targetLongForceN?: number;
+  targetLatForceN?: number;
+  relaxedSlipRatio?: number;
+  relaxedSlipAngleRad?: number;
+  relaxedLongForceN?: number;
+  relaxedLatForceN?: number;
+  relaxationLengthM?: number;
 }
